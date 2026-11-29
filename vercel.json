@@ -1,0 +1,24 @@
+{
+  "framework": "vite",
+  "installCommand": "npm --prefix frontend install",
+  "buildCommand": "npm --prefix frontend run build",
+  "outputDirectory": "frontend/dist",
+  "rewrites": [
+    {
+      "source": "/api/v1/admin",
+      "destination": "/api/index.py/api/v1/admin"
+    },
+    {
+      "source": "/api/v1/admin/:path*",
+      "destination": "/api/index.py/api/v1/admin/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "/api/index.py/health"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
