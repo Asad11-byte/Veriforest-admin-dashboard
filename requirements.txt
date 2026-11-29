@@ -1,1 +1,8 @@
--r backend/requirements-admin.txt
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2.6
+httpx>=0.27
+pyjwt>=2.8
+supabase>=2.4
+python-multipart>=0.0.9
+python-dotenv>=1.0
