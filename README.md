@@ -1,47 +1,230 @@
-# Sapling Verification — Admin Dashboard
+# Sapling Verification Admin Dashboard
 
-pass: 1-6;
-Two folders:
+A web dashboard and API for reviewing sapling observations submitted by the
+Flutter mobile app. The frontend and backend deploy as separate Vercel
+Services on one domain and share a Supabase database.
 
-- `backend/admin/` — FastAPI admin router (auth, records, stats,
-  export) to mount into your existing `main.py`. See
-  `backend/README_ADMIN.md`.
-- `admin-web/` — React + Vite + TypeScript + Tailwind frontend. See
-  `admin-web/README.md`.
+## How Flutter connects to the admin website
 
-## Quickest path to see it running
+Flutter sends records to the **backend API**, not to the dashboard's React
+pages. The production domain serves both: Vercel routes `/api/*` requests to
+FastAPI and browser page requests to the frontend. The dashboard reads those
+same stored records through its admin API.
 
-```bash
-# Terminal 1 — backend, no real Supabase needed yet
+```mermaid
+flowchart LR
+    Flutter["Flutter app"] -->|"Sign in / get access token"| Auth["Supabase Auth"]
+    Flutter -->|"POST /api/v1/sync<br/>Bearer access token"| Vercel["Vercel production domain"]
+    Browser["Admin user's browser"] -->|"Load dashboard"| Vercel
+    Vercel -->|"Page routes"| Web["React + Vite static assets"]
+    Browser -->|"/api/v1/admin/*<br/>admin access token"| Vercel
+    Vercel -->|"/api/*"| API["FastAPI backend"]
+    API -->|"Verify JWT"| Auth
+    API -->|"Insert and query observations"| DB[("Supabase<br/>sapling_records")]
+    DB -->|"Records and stats"| API
+    API -->|"HTTP API response"| Browser
+```
+
+### Flutter sync request
+
+Configure Flutter with the stable production origin, for example
+`https://your-production-domain.vercel.app`, then call:
+
+```text
+POST {API_BASE_URL}/api/v1/sync
+Authorization: Bearer <Supabase Auth access token>
+Content-Type: application/json
+```
+
+Example request:
+
+```json
+{
+  "records": [
+    {
+      "species": "kikar",
+      "confidence": 95.5,
+      "latitude": 31.5204,
+      "longitude": 74.3587,
+      "timestamp": "2026-11-29T10:43:25Z",
+      "device_id": "optional-device-id"
+    }
+  ]
+}
+```
+
+The `records` array may contain up to 500 records. `device_id` is optional;
+`confidence` must be between 0 and 100, latitude between -90 and 90, and
+longitude between -180 and 180. Timestamps should be ISO 8601. A successful
+response looks like:
+
+```json
+{"accepted": 1}
+```
+
+The endpoint requires a valid Supabase Auth user access token, but the user
+does not need to be an admin. Flutter must never contain the Supabase
+service-role key or JWT secret. The endpoint currently does not support
+idempotency keys, so retrying a request whose response was lost can create
+duplicate records.
+
+Flutter should obtain the access token from the signed-in Supabase session
+and send it with the request. For example, using the `supabase_flutter` and
+`http` packages:
+
+```dart
+final session = Supabase.instance.client.auth.currentSession;
+final accessToken = session?.accessToken;
+if (accessToken == null) {
+  throw StateError('Sign in before syncing records.');
+}
+
+final response = await http.post(
+  Uri.parse('$apiBaseUrl/api/v1/sync'),
+  headers: {
+    'Authorization': 'Bearer $accessToken',
+    'Content-Type': 'application/json',
+  },
+  body: jsonEncode({'records': records}),
+);
+
+if (response.statusCode == 401) {
+  // Refresh/re-authenticate with Supabase, then retry according to app policy.
+  throw StateError('The Supabase session is no longer valid.');
+}
+if (response.statusCode < 200 || response.statusCode >= 300) {
+  throw Exception('Sync failed (${response.statusCode}): ${response.body}');
+}
+
+final accepted = (jsonDecode(response.body) as Map<String, dynamic>)['accepted'] as int;
+```
+
+`apiBaseUrl` is the production origin only, such as
+`https://your-production-domain.vercel.app`; do not append
+`/api/v1/admin`. If the app already uses Dio or another HTTP client, use its
+equivalent request method and headers.
+
+### Dashboard access
+
+Admin users sign in through the dashboard. The frontend calls
+`POST /api/v1/admin/login` with the admin's Supabase Auth email and password.
+The account must also be listed in the `admins` table. The dashboard then uses
+the returned bearer token for `/api/v1/admin/records`, `/stats`, and related
+admin operations. This is separate from Flutter's mobile sync authentication.
+
+## API overview
+
+| Method | Path | Authentication | Purpose |
+|---|---|---|---|
+| `POST` | `/api/v1/sync` | Supabase Auth user access token | Submit mobile observations |
+| `POST` | `/api/v1/admin/login` | Email and password; account must be an admin | Obtain dashboard access token |
+| `GET` | `/api/v1/admin/records` | Admin bearer token | List/filter observations |
+| `GET` | `/api/v1/admin/records/{id}` | Admin bearer token | Get an observation |
+| `PATCH` | `/api/v1/admin/records/{id}` | Admin bearer token | Correct its species |
+| `DELETE` | `/api/v1/admin/records/{id}` | Admin bearer token | Soft-delete an observation |
+| `GET` | `/api/v1/admin/stats` | Admin bearer token | Get dashboard statistics |
+| `GET` | `/api/v1/admin/export?format=csv` | Admin bearer token | Export records as CSV or GeoJSON |
+| `GET` | `/health` | None | Check backend availability |
+
+## Project layout
+
+```text
+frontend/                 React, Vite, TypeScript admin website
+backend/
+  app.py                  FastAPI app and API route mounting
+  admin/                  Auth, sync, records, stats, and export APIs
+  requirements.txt        Vercel backend dependencies
+  admin/migrations.sql    Supabase schema additions
+vercel.json               Vercel frontend/backend services and routing
+```
+
+## Local development
+
+### Backend
+
+In a terminal:
+
+```powershell
 cd backend
-pip install -r requirements-admin.txt
-ADMIN_USE_FAKE_PROVIDER=true uvicorn app:app --reload --port 8000
+python -m pip install -r requirements-admin.txt
+$env:ADMIN_USE_FAKE_PROVIDER = "true"
+python -m uvicorn app:app --reload --port 8000
+```
 
-# Terminal 2 — frontend
-cd admin-web
+The fake provider stores data in memory and starts empty. The local API docs
+are available at `http://localhost:8000/docs`.
+
+### Frontend
+
+In another terminal:
+
+```powershell
+cd frontend
+Copy-Item .env.example .env
 npm install
 npm run dev
 ```
 
-The fake provider has no seed data by default when run this way (only
-the test suite seeds it) — you'll see empty states until you point it
-at real Supabase, or add a seed call. To exercise the real path,
-follow the "Environment variables" and "Database migration" sections
-in `backend/README_ADMIN.md`.
+The example frontend environment points to the local backend admin API at
+`http://localhost:8000/api/v1/admin`.
+
+### Tests
+
+From `backend/`:
+
+```powershell
+python -m pip install -r requirements-dev.txt
+$env:ADMIN_USE_FAKE_PROVIDER = "true"
+python -m pytest -v
+```
+
+## Supabase setup
+
+The backend uses Supabase Auth to verify access tokens and a server-side
+service-role key to write/read the records table.
+
+1. Ensure the existing `sapling_records` table has the observation fields
+   `species`, `confidence`, `latitude`, `longitude`, and `timestamp`.
+2. Run [`backend/admin/migrations.sql`](backend/admin/migrations.sql) against
+   the Supabase project. It adds admin/dashboard columns and creates the
+   `admins` allowlist table.
+3. Create dashboard admin users in Supabase Auth, then add their user IDs and
+   emails to `admins`.
+
+Configure these values as **Vercel project environment variables** for the
+backend. Do not commit credentials or put server secrets in Flutter:
+
+| Variable | Required | Notes |
+|---|---|---|
+| `SUPABASE_URL` | Yes | Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Yes | Server-only; bypasses RLS |
+| `SUPABASE_JWT_SECRET` | Yes for legacy HS256 JWTs | Used by the server to verify Supabase tokens |
+| `ADMIN_RECORDS_TABLE` | No | Defaults to `sapling_records` |
+| `ADMIN_USE_FAKE_PROVIDER` | No | Leave unset or set to `false` in production |
 
 ## Deploy frontend and backend together on Vercel
 
-Import the repository with its root directory set to the repository
-root. `vercel.json` declares separate Vercel services for the Vite
-frontend and FastAPI backend; `/api/*` and `/health` route to FastAPI,
-while other paths route to the frontend. Add the backend environment
-variables listed in `backend/README_ADMIN.md` to the Vercel project.
-The Flutter sync endpoint is `POST /api/v1/sync` on the same production
-domain.
+1. Import the repository into Vercel and set **Root Directory** to the
+   repository root.
+2. Keep the root [`vercel.json`](vercel.json). It declares the Vite frontend
+   and FastAPI backend as separate Vercel Services. The top-level rewrites
+   route `/api/*` to FastAPI and all other paths to the frontend.
+3. Add the Supabase environment variables listed above in Vercel Project
+   Settings. Apply the database migration before using the live API.
+4. Deploy. Use the stable production domain as Flutter's `API_BASE_URL`;
+   append `/api/v1/sync` for record uploads.
 
-## What's NOT included
+For example, if the production domain is
+`https://your-production-domain.vercel.app`, Flutter calls
+`https://your-production-domain.vercel.app/api/v1/sync`. The API and website
+use the same domain; Flutter posts to the API route, not to the website page.
 
-- Photo upload on sync (the schema and UI have a slot for
-  `image_url`, but nothing populates it yet)
-- True PostGIS radius queries (bounding box only, see backend README)
-- CI/deployment config
+## Current limitations
+
+- Sync retries are not idempotent; an ambiguous network failure may result in
+  a duplicate insert if the same batch is retried.
+- Photo uploads are not implemented. `image_url` is available to the
+  dashboard, but sync does not currently upload photos.
+- Map bounding-box filtering uses latitude/longitude comparisons rather than
+  PostGIS radius queries. `unique_sites` is an approximation based on rounded
+  coordinates.
