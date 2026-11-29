@@ -19,6 +19,9 @@ from .config import settings
 
 
 class RecordsProvider(Protocol):
+    def insert_records(self, records: List[dict]) -> int:
+        ...
+
     def list_records(
         self,
         *,
@@ -101,6 +104,10 @@ class FakeRecordsProvider:
             r.setdefault("created_at", r.get("timestamp"))
             self._records[r["id"]] = r
 
+    def insert_records(self, records: List[dict]) -> int:
+        self.seed([dict(record) for record in records])
+        return len(records)
+
     def list_records(
         self,
         *,
@@ -173,6 +180,21 @@ class SupabaseRecordsProvider:
         self.client = create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
         self.table = settings.RECORDS_TABLE
         self.admins_table = settings.ADMINS_TABLE
+
+    def insert_records(self, records: List[dict]) -> int:
+        payload = [
+            {
+                **record,
+                "timestamp": (
+                    record["timestamp"].isoformat()
+                    if isinstance(record["timestamp"], datetime)
+                    else record["timestamp"]
+                ),
+            }
+            for record in records
+        ]
+        self.client.table(self.table).insert(payload).execute()
+        return len(records)
 
     def list_records(
         self,

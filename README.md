@@ -29,6 +29,16 @@ at real Supabase, or add a seed call. To exercise the real path,
 follow the "Environment variables" and "Database migration" sections
 in `backend/README_ADMIN.md`.
 
+## Deploy frontend and backend together on Vercel
+
+Import the repository with its root directory set to the repository
+root. `vercel.json` declares separate Vercel services for the Vite
+frontend and FastAPI backend; `/api/*` and `/health` route to FastAPI,
+while other paths route to the frontend. Add the backend environment
+variables listed in `backend/README_ADMIN.md` to the Vercel project.
+The Flutter sync endpoint is `POST /api/v1/sync` on the same production
+domain.
+
 ## What's NOT included
 
 - Photo upload on sync (the schema and UI have a slot for

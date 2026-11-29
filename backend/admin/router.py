@@ -4,7 +4,7 @@ Mount this in your existing main.py:
     from admin.router import admin_router
     app.include_router(admin_router, prefix="/api/v1/admin", tags=["admin"])
 
-Nothing here touches the existing /api/v1/sync contract.
+The mobile sync route is mounted separately at /api/v1/sync.
 """
 from fastapi import APIRouter
 

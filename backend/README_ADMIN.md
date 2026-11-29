@@ -1,13 +1,14 @@
 # Admin API
 
-Extends the existing FastAPI app with an admin router. Additive only —
-does not touch `/api/v1/sync` or the mobile app's contract.
+Adds admin endpoints and a mobile record-sync endpoint to the FastAPI app.
 
 ## 1. Wire it into your existing `main.py`
 
 ```python
 from admin.router import admin_router
+from admin.sync_routes import router as sync_router
 app.include_router(admin_router, prefix="/api/v1/admin", tags=["admin"])
+app.include_router(sync_router, prefix="/api/v1/sync", tags=["sync"])
 ```
 
 Copy the `admin/` folder into your existing backend project (next to
@@ -58,7 +59,7 @@ Swagger docs: http://localhost:8000/docs
 ADMIN_USE_FAKE_PROVIDER=true python -m pytest -v
 ```
 
-All 15 tests run against `FakeRecordsProvider` (in-memory), so no
+Tests run against `FakeRecordsProvider` (in-memory), so no
 Supabase credentials or network access are needed. They cover: listing
 + filters + pagination, record detail, species correction, soft
 delete, non-admin 403s, stats aggregation, CSV/GeoJSON export, and JWT
@@ -68,6 +69,7 @@ decoding (valid/invalid/missing-subject).
 
 | Method | Path | Purpose |
 |---|---|---|
+| POST | `/api/v1/sync` | Submit a batch of mobile records |
 | POST | `/login` | Email/password → JWT (via Supabase Auth) |
 | GET | `/records` | Paginated, filterable (species, date range, confidence, flagged, bbox) |
 | GET | `/records/{id}` | Single record |
@@ -75,6 +77,30 @@ decoding (valid/invalid/missing-subject).
 | DELETE | `/records/{id}` | Soft delete (audit trail preserved) |
 | GET | `/stats` | Totals, species breakdown, daily trend, flagged count |
 | GET | `/export?format=csv\|geojson` | Streamed export of filtered records |
+
+### Mobile sync
+
+`POST /api/v1/sync` requires a Supabase Auth access token in the
+`Authorization: Bearer <access_token>` header. It accepts up to 500 records
+per request and writes them to the same `sapling_records` table used by the
+admin API:
+
+```json
+{
+  "records": [
+    {
+      "species": "kikar",
+      "confidence": 95.5,
+      "latitude": 31.5204,
+      "longitude": 74.3587,
+      "timestamp": "2026-11-29T10:43:25Z",
+      "device_id": "optional-device-id"
+    }
+  ]
+}
+```
+
+`device_id` is optional. The success response is `{"accepted": 1}`.
 
 ## Known simplifications (documented, not hidden)
 

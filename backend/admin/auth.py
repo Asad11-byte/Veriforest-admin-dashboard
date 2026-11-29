@@ -24,10 +24,10 @@ from .providers import RecordsProvider, get_provider
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
-# Supabase currently supports asymmetric JWT signing such as ES256.
-# RS256 is included so the verifier also works if the project changes
-# its asymmetric signing algorithm later.
+# Supabase projects may use a legacy symmetric JWT secret or asymmetric
+# signing keys. RS256 is also supported if a project changes algorithms.
 SUPPORTED_ALGORITHMS = ["ES256", "RS256"]
+SYMMETRIC_ALGORITHM = "HS256"
 SUPABASE_AUDIENCE = "authenticated"
 
 
@@ -88,17 +88,30 @@ def decode_token(token: str) -> CurrentUser:
         )
 
     try:
-        # First obtain the public signing key matching the token's `kid`.
-        signing_key = _get_jwks_client().get_signing_key_from_jwt(token)
-
-        # Verify signature + expiry + audience + issuer.
-        payload = jwt.decode(
-            token,
-            signing_key.key,
-            algorithms=SUPPORTED_ALGORITHMS,
-            audience=SUPABASE_AUDIENCE,
-            issuer=_get_supabase_issuer(),
-        )
+        algorithm = jwt.get_unverified_header(token).get("alg")
+        if algorithm == SYMMETRIC_ALGORITHM:
+            if not settings.SUPABASE_JWT_SECRET:
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail="SUPABASE_JWT_SECRET is not configured on the server.",
+                )
+            payload = jwt.decode(
+                token,
+                settings.SUPABASE_JWT_SECRET,
+                algorithms=[SYMMETRIC_ALGORITHM],
+                audience=SUPABASE_AUDIENCE,
+            )
+        elif algorithm in SUPPORTED_ALGORITHMS:
+            signing_key = _get_jwks_client().get_signing_key_from_jwt(token)
+            payload = jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=SUPPORTED_ALGORITHMS,
+                audience=SUPABASE_AUDIENCE,
+                issuer=_get_supabase_issuer(),
+            )
+        else:
+            raise jwt.InvalidAlgorithmError("Unsupported JWT signing algorithm.")
 
     except jwt.PyJWKClientError as exc:
         raise HTTPException(
