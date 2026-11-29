@@ -1,41 +1,79 @@
+import { lazy, Suspense } from "react";
 import { NavLink, Navigate, Route, BrowserRouter as Router, Routes } from "react-router-dom";
 import { clearToken, getToken } from "./lib/api";
 import ProtectedRoute from "./components/ProtectedRoute";
-import Login from "./pages/Login";
-import Dashboard from "./pages/Dashboard";
-import Records from "./pages/Records";
-import MapView from "./pages/MapView";
+
+const Login = lazy(() => import("./pages/Login"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Records = lazy(() => import("./pages/Records"));
+const MapView = lazy(() => import("./pages/MapView"));
 
 function Layout({ children }: { children: React.ReactNode }) {
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    `px-3 py-2 text-sm rounded ${isActive ? "bg-brand-100 text-brand-700" : "text-gray-600 hover:bg-gray-100"}`;
+    `nav-link ${isActive ? "nav-link-active" : ""}`;
 
   return (
-    <div className="min-h-screen">
-      <header className="bg-white border-b px-4 py-3 flex justify-between items-center">
-        <span className="font-semibold text-sm">Sapling Verification — Admin</span>
-        <nav className="flex gap-1">
+    <div className="app-shell">
+      <aside className="sidebar">
+        <NavLink to="/dashboard" className="brand-lockup" aria-label="Sapling Verification home">
+          <span className="brand-mark" aria-hidden="true">S</span>
+          <span>
+            <strong>Veriforest</strong>
+            <small>FIELD OPERATIONS</small>
+          </span>
+        </NavLink>
+        <div className="sidebar-label">WORKSPACE</div>
+        <nav className="sidebar-nav" aria-label="Main navigation">
           <NavLink to="/dashboard" className={linkClass}>
-            Dashboard
+            <span className="nav-icon" aria-hidden="true">◫</span> Overview
           </NavLink>
           <NavLink to="/records" className={linkClass}>
-            Records
+            <span className="nav-icon" aria-hidden="true">≡</span> Observations
           </NavLink>
           <NavLink to="/map" className={linkClass}>
-            Map
+            <span className="nav-icon" aria-hidden="true">⌖</span> Field map
           </NavLink>
-          <button
-            onClick={() => {
-              clearToken();
-              window.location.href = "/login";
-            }}
-            className="px-3 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded"
-          >
-            Sign out
-          </button>
         </nav>
-      </header>
-      <main className="p-4 max-w-6xl mx-auto">{children}</main>
+        <div className="sidebar-footer">
+          <span className="status-dot" />
+          <span>Workspace active</span>
+        </div>
+      </aside>
+      <div className="app-main">
+        <header className="topbar">
+          <div className="topbar-mobile-brand">
+            <span className="brand-mark" aria-hidden="true">S</span>
+            <strong>Veriforest</strong>
+          </div>
+          <div className="topbar-context">
+            <span className="status-dot" />
+            <span>Field operations</span>
+          </div>
+          <div className="topbar-actions">
+            <button
+              onClick={() => {
+                clearToken();
+                window.location.href = "/login";
+              }}
+              className="signout-button"
+            >
+              <span aria-hidden="true">↗</span> Sign out
+            </button>
+          </div>
+        </header>
+        <main className="page-content">{children}</main>
+        <nav className="mobile-nav" aria-label="Main navigation">
+          <NavLink to="/dashboard" className={linkClass}>
+            <span className="nav-icon" aria-hidden="true">◫</span><span>Overview</span>
+          </NavLink>
+          <NavLink to="/records" className={linkClass}>
+            <span className="nav-icon" aria-hidden="true">≡</span><span>Records</span>
+          </NavLink>
+          <NavLink to="/map" className={linkClass}>
+            <span className="nav-icon" aria-hidden="true">⌖</span><span>Map</span>
+          </NavLink>
+        </nav>
+      </div>
     </div>
   );
 }
@@ -43,39 +81,41 @@ function Layout({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <Router>
-      <Routes>
-        <Route
-          path="/login"
-          element={getToken() ? <Navigate to="/dashboard" replace /> : <Login />}
-        />
-        <Route element={<ProtectedRoute />}>
+      <Suspense fallback={<div className="app-loading">Loading workspace…</div>}>
+        <Routes>
           <Route
-            path="/dashboard"
-            element={
-              <Layout>
-                <Dashboard />
-              </Layout>
-            }
+            path="/login"
+            element={getToken() ? <Navigate to="/dashboard" replace /> : <Login />}
           />
-          <Route
-            path="/records"
-            element={
-              <Layout>
-                <Records />
-              </Layout>
-            }
-          />
-          <Route
-            path="/map"
-            element={
-              <Layout>
-                <MapView />
-              </Layout>
-            }
-          />
-        </Route>
-        <Route path="*" element={<Navigate to="/dashboard" replace />} />
-      </Routes>
+          <Route element={<ProtectedRoute />}>
+            <Route
+              path="/dashboard"
+              element={
+                <Layout>
+                  <Dashboard />
+                </Layout>
+              }
+            />
+            <Route
+              path="/records"
+              element={
+                <Layout>
+                  <Records />
+                </Layout>
+              }
+            />
+            <Route
+              path="/map"
+              element={
+                <Layout>
+                  <MapView />
+                </Layout>
+              }
+            />
+          </Route>
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </Suspense>
     </Router>
   );
 }

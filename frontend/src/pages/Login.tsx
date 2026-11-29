@@ -25,52 +25,65 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center px-4">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-sm bg-white rounded-lg shadow p-6 space-y-4"
-      >
-        <div>
-          <h1 className="text-lg font-semibold">Sapling Verification — Admin</h1>
-          <p className="text-sm text-gray-500">Sign in to review field records.</p>
+    <div className="login-page">
+      <section className="login-story">
+        <div className="login-brand">
+          <span className="brand-mark" aria-hidden="true">S</span>
+          <span>
+            <strong>Veriforest</strong>
+            <small>FIELD OPERATIONS</small>
+          </span>
         </div>
-
-        {error && (
-          <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded px-3 py-2">
-            {error}
+        <div className="login-story-content">
+          <h2>Every observation brings a greener future closer.</h2>
+          <p>
+            Review field submissions, verify species, and understand planting
+            activity across your sites — all in one place.
+          </p>
+        </div>
+        <div className="login-proof">
+          <span className="status-dot" />
+          Secure workspace for authorized administrators
+        </div>
+      </section>
+      <section className="login-form-side">
+        <div className="login-form-card">
+          <p className="page-eyebrow">WELCOME BACK</p>
+          <h1>Sign in to Veriforest</h1>
+          <p>Use your administrator account to continue to the field dashboard.</p>
+          <form onSubmit={handleSubmit} className="login-form">
+            {error && <div className="error-message" role="alert">{error}</div>}
+            <div className="login-field">
+              <label htmlFor="admin-email">Email address</label>
+              <input
+                id="admin-email"
+                type="email"
+                autoComplete="username"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+            <div className="login-field">
+              <label htmlFor="admin-password">Password</label>
+              <input
+                id="admin-password"
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <button type="submit" disabled={loading} className="primary-button login-submit">
+              {loading ? "Signing in…" : "Sign in securely"}
+            </button>
+          </form>
+          <div className="login-hint">
+            Access is limited to accounts authorized for this workspace.
           </div>
-        )}
-
-        <div className="space-y-1">
-          <label className="text-sm font-medium">Email</label>
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
         </div>
-
-        <div className="space-y-1">
-          <label className="text-sm font-medium">Password</label>
-          <input
-            type="password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-sm font-medium rounded px-3 py-2"
-        >
-          {loading ? "Signing in..." : "Sign in"}
-        </button>
-      </form>
+      </section>
     </div>
   );
 }

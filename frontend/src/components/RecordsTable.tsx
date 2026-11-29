@@ -15,11 +15,13 @@ export default function RecordsTable({
   const [correctedSpecies, setCorrectedSpecies] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   function openDrawer(r: RecordOut) {
     setSelected(r);
     setCorrectedSpecies(r.species);
     setNote("");
+    setActionError(null);
   }
 
   async function saveCorrection() {
@@ -29,6 +31,8 @@ export default function RecordsTable({
       await api.correctSpecies(selected.id, correctedSpecies, note || undefined);
       setSelected(null);
       onChanged();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not save this correction.");
     } finally {
       setSaving(false);
     }
@@ -36,135 +40,172 @@ export default function RecordsTable({
 
   async function handleDelete(id: string) {
     if (!confirm("Remove this record from the dashboard? It stays in the audit log.")) return;
-    await api.deleteRecord(id);
-    setSelected(null);
-    onChanged();
+    try {
+      await api.deleteRecord(id);
+      setSelected(null);
+      onChanged();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not remove this record.");
+    }
   }
 
   if (records.length === 0) {
-    return <p className="text-sm text-gray-500 p-4">No records match these filters.</p>;
+    return (
+      <div className="surface-card table-empty">
+        <span className="empty-icon" aria-hidden="true">⌕</span>
+        <strong>No observations found</strong>
+        <span>Try adjusting or clearing your filters.</span>
+      </div>
+    );
   }
 
   return (
     <>
-      <div className="overflow-x-auto bg-white rounded-lg shadow">
-        <table className="min-w-full text-sm">
-          <thead className="bg-gray-50 text-left text-gray-500">
+      <div className="surface-card table-wrap">
+        <div className="table-scroll">
+        <table className="records-table">
+          <thead>
             <tr>
-              <th className="px-4 py-2">Species</th>
-              <th className="px-4 py-2">Confidence</th>
-              <th className="px-4 py-2">Location</th>
-              <th className="px-4 py-2">Date</th>
-              <th className="px-4 py-2">Status</th>
+              <th>Species</th>
+              <th>Confidence</th>
+              <th>Location</th>
+              <th>Captured</th>
+              <th>Status</th>
+              <th aria-label="Actions" />
             </tr>
           </thead>
-          <tbody className="divide-y">
+          <tbody>
             {records.map((r) => (
               <tr
                 key={r.id}
                 onClick={() => openDrawer(r)}
-                className="cursor-pointer hover:bg-gray-50"
+                tabIndex={0}
+                role="button"
+                aria-label={`Review ${r.species} observation`}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    openDrawer(r);
+                  }
+                }}
               >
-                <td className="px-4 py-2 font-medium capitalize">{r.species}</td>
-                <td className="px-4 py-2">{r.confidence.toFixed(1)}%</td>
-                <td className="px-4 py-2 text-gray-500">
+                <td><span className="table-species capitalize">{r.species}</span></td>
+                <td><span className="confidence-value">{r.confidence.toFixed(1)}%</span></td>
+                <td className="table-muted">
                   {r.latitude.toFixed(4)}, {r.longitude.toFixed(4)}
                 </td>
-                <td className="px-4 py-2 text-gray-500">
-                  {new Date(r.timestamp).toLocaleDateString()}
+                <td className="table-muted">
+                  <span>{new Date(r.timestamp).toLocaleDateString()}</span>
+                  <small>{new Date(r.timestamp).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</small>
                 </td>
                 <td className="px-4 py-2">
                   {r.flagged ? (
-                    <span className="text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded">
+                    <span className="status-pill status-pill-review">
                       Flagged
                     </span>
                   ) : (
-                    <span className="text-xs bg-green-100 text-green-800 px-2 py-0.5 rounded">
-                      OK
+                    <span className="status-pill status-pill-verified">
+                      Unflagged
                     </span>
                   )}
                 </td>
+                <td className="row-action" aria-hidden="true">→</td>
               </tr>
             ))}
           </tbody>
         </table>
+        </div>
       </div>
 
       {selected && (
-        <div className="fixed inset-0 bg-black/30 flex justify-end z-50" onClick={() => setSelected(null)}>
+        <div className="detail-overlay" onClick={() => setSelected(null)}>
           <div
-            className="bg-white w-full max-w-sm h-full p-5 space-y-4 overflow-y-auto"
+            className="detail-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="record-detail-title"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex justify-between items-start">
-              <h2 className="font-semibold">Record detail</h2>
-              <button onClick={() => setSelected(null)} className="text-gray-400 hover:text-gray-600">
+            <div className="detail-heading">
+              <div>
+                <p className="page-eyebrow">OBSERVATION DETAIL</p>
+                <h2 id="record-detail-title" className="detail-title">Record details</h2>
+              </div>
+              <button type="button" onClick={() => setSelected(null)} className="detail-close" aria-label="Close record details">
                 ✕
               </button>
             </div>
 
             {selected.image_url ? (
-              <img src={selected.image_url} alt="Sapling" className="w-full rounded border" />
+              <img src={selected.image_url} alt="Sapling observed in the field" className="detail-image" />
             ) : (
-              <div className="w-full h-40 bg-gray-100 rounded flex items-center justify-center text-xs text-gray-400">
-                No image on this record
+              <div className="detail-image-placeholder">
+                <span aria-hidden="true">✳</span>
+                No image attached to this observation
               </div>
             )}
 
-            <dl className="text-sm space-y-1">
-              <div className="flex justify-between">
+            <dl className="detail-data">
+              <div>
                 <dt className="text-gray-500">Confidence</dt>
-                <dd>{selected.confidence.toFixed(1)}%</dd>
+                <dd className="confidence-value">{selected.confidence.toFixed(1)}%</dd>
               </div>
-              <div className="flex justify-between">
+              <div>
                 <dt className="text-gray-500">GPS</dt>
-                <dd>
-                  {selected.latitude.toFixed(5)}, {selected.longitude.toFixed(5)}
-                </dd>
+                <dd>{selected.latitude.toFixed(5)}, {selected.longitude.toFixed(5)}</dd>
               </div>
-              <div className="flex justify-between">
+              <div>
                 <dt className="text-gray-500">Captured</dt>
                 <dd>{new Date(selected.timestamp).toLocaleString()}</dd>
               </div>
               {selected.flagged && (
-                <div className="flex justify-between">
+                <div>
                   <dt className="text-gray-500">Flag reason</dt>
-                  <dd className="text-amber-700">{selected.flag_reason ?? "—"}</dd>
+                  <dd className="flag-reason">{selected.flag_reason ?? "Needs review"}</dd>
                 </div>
               )}
             </dl>
 
-            <div className="border-t pt-4 space-y-2">
-              <label className="block text-xs font-medium text-gray-500">Correct species</label>
+            <div className="correction-form">
+              <div>
+                <h3 className="panel-title">Correct identification</h3>
+                <p className="panel-subtitle">Corrections are recorded for the audit trail.</p>
+              </div>
+              <label className="filter-label" htmlFor="corrected-species">Species</label>
               <select
+                id="corrected-species"
                 value={correctedSpecies}
                 onChange={(e) => setCorrectedSpecies(e.target.value)}
-                className="w-full border rounded px-2 py-1 text-sm"
+                className="filter-input"
               >
                 {SPECIES_OPTIONS.map((s) => (
                   <option key={s} value={s}>
-                    {s}
+                    {s.charAt(0).toUpperCase() + s.slice(1)}
                   </option>
                 ))}
               </select>
               <input
+                aria-label="Correction note"
                 placeholder="Correction note (optional)"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                className="w-full border rounded px-2 py-1 text-sm"
+                className="filter-input"
               />
+              {actionError && <p className="error-message">{actionError}</p>}
               <button
+                type="button"
                 onClick={saveCorrection}
                 disabled={saving}
-                className="w-full bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white text-sm rounded px-3 py-2"
+                className="primary-button drawer-action"
               >
-                {saving ? "Saving..." : "Save correction"}
+                {saving ? "Saving correction…" : "Save correction"}
               </button>
               <button
+                type="button"
                 onClick={() => handleDelete(selected.id)}
-                className="w-full border border-red-200 text-red-700 hover:bg-red-50 text-sm rounded px-3 py-2"
+                className="remove-button drawer-action"
               >
-                Remove record
+                Remove observation
               </button>
             </div>
           </div>

@@ -1,63 +1,218 @@
 import { useEffect, useState } from "react";
-import { CircleMarker, MapContainer, Popup, TileLayer } from "react-leaflet";
+import {
+  CircleMarker,
+  MapContainer,
+  Popup,
+  TileLayer,
+  useMap,
+} from "react-leaflet";
+import { LatLngBounds } from "leaflet";
+import "leaflet/dist/leaflet.css";
 import { api } from "../lib/api";
 import type { RecordOut } from "../lib/types";
 
+const PAGE_SIZE = 200;
 const SPECIES_COLORS: Record<string, string> = {
-  kikar: "#16a34a",
-  mango: "#f59e0b",
-  sufaida: "#0ea5e9",
-  other: "#6b7280",
+  kikar: "#328052",
+  mango: "#d89b37",
+  sufaida: "#4387a3",
+  other: "#7e8990",
 };
 
-// Default center: Mandi Bahauddin, Punjab. Adjust if your field sites differ.
 const DEFAULT_CENTER: [number, number] = [32.5742, 73.4923];
+
+function FitRecords({ records }: { records: RecordOut[] }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (records.length === 0) {
+      map.setView(DEFAULT_CENTER, 6);
+      return;
+    }
+
+    const bounds = new LatLngBounds(
+      records.map((record) => [record.latitude, record.longitude] as [number, number]),
+    );
+    map.fitBounds(bounds, {
+      padding: [36, 36],
+      maxZoom: records.length === 1 ? 14 : 12,
+    });
+  }, [map, records]);
+
+  return null;
+}
 
 export default function MapView() {
   const [records, setRecords] = useState<RecordOut[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [species, setSpecies] = useState("");
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError(null);
     api
-      .listRecords({ page: 1, page_size: 1000 })
-      .then((res) => setRecords(res.items))
-      .catch((e) => setError(e.message));
-  }, []);
+      .listRecords({
+        page,
+        page_size: PAGE_SIZE,
+        species: species || undefined,
+        flagged: flaggedOnly || undefined,
+      })
+      .then((response) => {
+        if (!active) return;
+        setRecords(response.items);
+        setTotal(response.total);
+      })
+      .catch((e: unknown) => {
+        if (active) {
+          setError(e instanceof Error ? e.message : "Could not load map observations.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
 
-  if (error) return <p className="text-sm text-red-600">{error}</p>;
+    return () => {
+      active = false;
+    };
+  }, [page, species, flaggedOnly]);
 
-  const center: [number, number] =
-    records.length > 0 ? [records[0].latitude, records[0].longitude] : DEFAULT_CENTER;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
-    <div className="h-[calc(100vh-8rem)] rounded-lg overflow-hidden shadow">
-      <MapContainer center={center} zoom={12} style={{ height: "100%", width: "100%" }}>
-        <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution="&copy; OpenStreetMap contributors"
-        />
-        {records.map((r) => (
-          <CircleMarker
-            key={r.id}
-            center={[r.latitude, r.longitude]}
-            radius={7}
-            pathOptions={{
-              color: SPECIES_COLORS[r.species] ?? "#6b7280",
-              fillColor: SPECIES_COLORS[r.species] ?? "#6b7280",
-              fillOpacity: 0.8,
-            }}
+    <div className="map-page">
+      <div className="page-heading map-heading">
+        <div>
+          <p className="page-eyebrow">FIELD EXPLORER</p>
+          <h1 className="page-title">Observation map</h1>
+          <p className="page-description">
+            Explore where saplings are being recorded across your field sites.
+          </p>
+        </div>
+        <div className="map-result-count">
+          <span className="status-dot" />
+          {total.toLocaleString()} {total === 1 ? "observation" : "observations"}
+        </div>
+      </div>
+
+      <section className="surface-card map-workspace">
+        <div className="map-toolbar">
+          <div className="map-filters">
+            <label className="map-filter">
+              <span>Species</span>
+              <select value={species} onChange={(event) => {
+                setSpecies(event.target.value);
+                setPage(1);
+              }}>
+                <option value="">All species</option>
+                <option value="kikar">Kikar</option>
+                <option value="mango">Mango</option>
+                <option value="sufaida">Sufaida</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <label className="map-flag-filter">
+              <input
+                type="checkbox"
+                checked={flaggedOnly}
+                onChange={(event) => {
+                  setFlaggedOnly(event.target.checked);
+                  setPage(1);
+                }}
+              />
+              <span>Flagged only</span>
+            </label>
+          </div>
+          <div className="map-paging">
+            <span>{total === 0 ? "No results" : `${Math.min((page - 1) * PAGE_SIZE + 1, total)}–${Math.min(page * PAGE_SIZE, total)} of ${total}`}</span>
+            <button
+              type="button"
+              className="map-page-button"
+              aria-label="Previous map page"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              className="map-page-button"
+              aria-label="Next map page"
+              disabled={page >= totalPages || loading}
+              onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+            >
+              ›
+            </button>
+          </div>
+        </div>
+
+        {error && <p className="error-message map-error">{error}</p>}
+
+        <div className="map-canvas" aria-label="Map of sapling observations">
+          {loading && (
+            <div className="map-loading" role="status">Loading observations…</div>
+          )}
+          <MapContainer
+            center={DEFAULT_CENTER}
+            zoom={6}
+            scrollWheelZoom
+            style={{ height: "100%", width: "100%" }}
           >
-            <Popup>
-              <div className="text-sm">
-                <p className="font-medium capitalize">{r.species}</p>
-                <p>{r.confidence.toFixed(1)}% confidence</p>
-                <p className="text-gray-500">{new Date(r.timestamp).toLocaleDateString()}</p>
-                {r.flagged && <p className="text-amber-700">Flagged: {r.flag_reason}</p>}
-              </div>
-            </Popup>
-          </CircleMarker>
-        ))}
-      </MapContainer>
+            <TileLayer
+              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+            />
+            <FitRecords records={records} />
+            {records.map((record) => {
+              const color = SPECIES_COLORS[record.species] ?? SPECIES_COLORS.other;
+              return (
+                <CircleMarker
+                  key={record.id}
+                  center={[record.latitude, record.longitude]}
+                  radius={7}
+                  pathOptions={{
+                    color,
+                    fillColor: color,
+                    fillOpacity: 0.82,
+                    weight: 2,
+                  }}
+                >
+                  <Popup>
+                    <div className="map-popup">
+                      <strong className="capitalize">{record.species}</strong>
+                      <span>{record.confidence.toFixed(1)}% confidence</span>
+                      <span>{new Date(record.timestamp).toLocaleString()}</span>
+                      {record.flagged && (
+                        <span className="map-popup-flag">
+                          Flagged: {record.flag_reason || "Needs review"}
+                        </span>
+                      )}
+                    </div>
+                  </Popup>
+                </CircleMarker>
+              );
+            })}
+          </MapContainer>
+          {!loading && !error && records.length === 0 && (
+            <div className="map-empty">
+              <strong>No observations found</strong>
+              <span>Try changing the species or flagged filters.</span>
+            </div>
+          )}
+          <div className="map-legend" aria-label="Map species legend">
+            {Object.entries(SPECIES_COLORS).map(([name, color]) => (
+              <span key={name}><i style={{ backgroundColor: color }} />{name}</span>
+            ))}
+          </div>
+        </div>
+        <div className="map-footnote">
+          Showing up to {PAGE_SIZE} observations per page · Map tiles © OpenStreetMap contributors
+        </div>
+      </section>
     </div>
   );
 }

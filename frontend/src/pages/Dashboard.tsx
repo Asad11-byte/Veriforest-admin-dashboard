@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
-  Bar,
-  BarChart,
   CartesianGrid,
   Line,
   LineChart,
@@ -11,64 +10,300 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../lib/api";
-import type { StatsResponse } from "../lib/types";
+import type { RecordOut, StatsResponse } from "../lib/types";
 import StatCard from "../components/StatCard";
+
+function formatDate(value: string) {
+  return new Date(value).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
 export default function Dashboard() {
   const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [flagged, setFlagged] = useState<RecordOut[]>([]);
+  const [recent, setRecent] = useState<RecordOut[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
-    api.getStats().then(setStats).catch((e) => setError(e.message));
+    Promise.all([
+      api.getStats(),
+      api.listRecords({ flagged: true, page: 1, page_size: 5 }),
+      api.listRecords({ page: 1, page_size: 5 }),
+    ])
+      .then(([nextStats, flaggedRecords, recentRecords]) => {
+        setStats(nextStats);
+        setFlagged(flaggedRecords.items);
+        setRecent(recentRecords.items);
+      })
+      .catch((e: unknown) =>
+        setError(e instanceof Error ? e.message : "Could not load dashboard data."),
+      )
+      .finally(() => setLoading(false));
   }, []);
 
-  if (error) return <p className="text-red-600 text-sm">{error}</p>;
-  if (!stats) return <p className="text-sm text-gray-500">Loading...</p>;
+  async function exportRecords() {
+    setExporting(true);
+    setError(null);
+    try {
+      await api.downloadExport("csv");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not export records.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="space-y-5" aria-live="polite">
+        <div className="page-heading">
+          <div>
+            <p className="page-eyebrow">OVERVIEW</p>
+            <h1 className="page-title">Field operations</h1>
+            <p className="page-description">Loading your latest field data…</p>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
+          {Array.from({ length: 4 }, (_, index) => (
+            <div key={index} className="surface-card h-32 animate-pulse bg-white" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (!stats) {
+    return (
+      <div className="space-y-5">
+        <div className="page-heading">
+          <div>
+            <p className="page-eyebrow">OVERVIEW</p>
+            <h1 className="page-title">Field operations</h1>
+          </div>
+        </div>
+        <p className="error-message">{error ?? "Dashboard data is unavailable."}</p>
+      </div>
+    );
+  }
+
+  const trend = stats.trend.slice(-14).map((bucket) => ({
+    ...bucket,
+    label: new Date(`${bucket.period}T00:00:00`).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    }),
+  }));
+  const highestSpecies = Math.max(1, ...stats.species_breakdown.map((item) => item.count));
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard label="Total records" value={stats.total_records} />
-        <StatCard label="Flagged" value={stats.flagged_records} tone="warning" />
-        <StatCard label="Species tracked" value={stats.species_breakdown.length} />
-        <StatCard label="Unique sites (approx.)" value={stats.unique_sites} />
+    <div className="space-y-5">
+      <div className="page-heading">
+        <div>
+          <p className="page-eyebrow">OVERVIEW</p>
+          <h1 className="page-title">Field operations</h1>
+          <p className="page-description">
+            Monitor sapling observations and keep verification work moving.
+          </p>
+        </div>
+        <div className="dashboard-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={exportRecords}
+            disabled={exporting}
+          >
+            <span aria-hidden="true">↓</span>{exporting ? "Exporting…" : "Export CSV"}
+          </button>
+          <Link to="/map" className="primary-button">
+            <span aria-hidden="true">⌖</span> Open field map
+          </Link>
+        </div>
       </div>
 
-      <div className="grid md:grid-cols-2 gap-4">
-        <div className="bg-white rounded-lg shadow p-4">
-          <h2 className="text-sm font-semibold mb-3">Species breakdown</h2>
+      {error && <p className="error-message">{error}</p>}
+
+      <section className="grid grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4" aria-label="Key metrics">
+        <StatCard
+          label="Total observations"
+          value={stats.total_records}
+          note="All submitted field records"
+          icon="◉"
+        />
+        <StatCard
+          label="Needs review"
+          value={stats.flagged_records}
+          note={stats.flagged_records > 0 ? "Flagged for verification" : "No flagged records"}
+          tone="amber"
+          icon="!"
+        />
+        <StatCard
+          label="Species identified"
+          value={stats.species_breakdown.length}
+          note="Across submitted observations"
+          tone="blue"
+          icon="✳"
+        />
+        <StatCard
+          label="Unique sites"
+          value={stats.unique_sites}
+          note="Approximate GPS clusters"
+          tone="sage"
+          icon="⌖"
+        />
+      </section>
+
+      <section className="dashboard-grid">
+        <article className="surface-card chart-panel">
+          <div className="panel-heading">
+            <div>
+              <h2 className="panel-title">Observation activity</h2>
+              <p className="panel-subtitle">Daily submissions · latest 14 active days</p>
+            </div>
+            <span className="chart-legend"><i /> Observations</span>
+          </div>
+          {trend.length === 0 ? (
+            <div className="empty-state">Activity will appear here once observations arrive.</div>
+          ) : (
+            <div className="chart-area">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={trend} margin={{ top: 16, right: 12, bottom: 0, left: -18 }}>
+                  <CartesianGrid stroke="#edf1ee" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: "#879189", fontSize: 10 }}
+                    minTickGap={20}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: "#879189", fontSize: 10 }}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      border: "1px solid #e7ece8",
+                      borderRadius: 9,
+                      boxShadow: "0 6px 20px rgba(25, 50, 34, .08)",
+                      fontSize: 12,
+                    }}
+                    labelStyle={{ color: "#637168", marginBottom: 3 }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="count"
+                    name="Observations"
+                    stroke="#38805a"
+                    strokeWidth={2.5}
+                    dot={{ r: 3, strokeWidth: 2, fill: "#fff" }}
+                    activeDot={{ r: 5, fill: "#38805a", stroke: "#fff", strokeWidth: 2 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </article>
+
+        <article className="surface-card species-panel">
+          <div className="panel-heading">
+            <div>
+              <h2 className="panel-title">Species mix</h2>
+              <p className="panel-subtitle">Identifications across the dataset</p>
+            </div>
+            <span className="panel-count">{stats.species_breakdown.length}</span>
+          </div>
           {stats.species_breakdown.length === 0 ? (
-            <p className="text-sm text-gray-500">No records yet.</p>
+            <div className="empty-state">Species data will appear here.</div>
           ) : (
-            <ResponsiveContainer width="100%" height={240}>
-              <BarChart data={stats.species_breakdown}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="species" fontSize={12} />
-                <YAxis allowDecimals={false} fontSize={12} />
-                <Tooltip />
-                <Bar dataKey="count" fill="#16a34a" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            <div className="species-list">
+              {stats.species_breakdown.map((item, index) => (
+                <div className="species-row" key={item.species}>
+                  <div className="species-meta">
+                    <span className={`species-dot species-dot-${index % 4}`} />
+                    <span className="species-name">{item.species}</span>
+                    <span className="species-count">{item.count.toLocaleString()}</span>
+                  </div>
+                  <div className="species-track">
+                    <span
+                      className={`species-bar species-bar-${index % 4}`}
+                      style={{ width: `${(item.count / highestSpecies) * 100}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
-        </div>
+          <Link to="/records" className="species-footer">
+            Browse observations <span aria-hidden="true">→</span>
+          </Link>
+        </article>
+      </section>
 
-        <div className="bg-white rounded-lg shadow p-4">
-          <h2 className="text-sm font-semibold mb-3">Verifications over time</h2>
-          {stats.trend.length === 0 ? (
-            <p className="text-sm text-gray-500">No records yet.</p>
+      <section className="dashboard-grid dashboard-grid-bottom">
+        <article className="surface-card list-panel">
+          <div className="panel-heading list-panel-heading">
+            <div>
+              <h2 className="panel-title">Review queue</h2>
+              <p className="panel-subtitle">Flagged observations that may need attention</p>
+            </div>
+            <Link to="/records?flagged=true" className="text-link">View queue →</Link>
+          </div>
+          {flagged.length === 0 ? (
+            <div className="empty-state">You’re all caught up. No observations need review.</div>
           ) : (
-            <ResponsiveContainer width="100%" height={240}>
-              <LineChart data={stats.trend}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="period" fontSize={11} />
-                <YAxis allowDecimals={false} fontSize={12} />
-                <Tooltip />
-                <Line type="monotone" dataKey="count" stroke="#16a34a" strokeWidth={2} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
+            <div className="observation-list">
+              {flagged.map((record) => (
+                <div className="observation-row" key={record.id}>
+                  <span className="review-indicator" aria-hidden="true">!</span>
+                  <div className="observation-main">
+                    <strong className="capitalize">{record.species}</strong>
+                    <span>{record.flag_reason || "Flagged for verification"}</span>
+                  </div>
+                  <div className="observation-side">
+                    <strong>{record.confidence.toFixed(1)}%</strong>
+                    <span>{formatDate(record.timestamp)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
-        </div>
-      </div>
+        </article>
+
+        <article className="surface-card list-panel recent-panel">
+          <div className="panel-heading list-panel-heading">
+            <div>
+              <h2 className="panel-title">Recent observations</h2>
+              <p className="panel-subtitle">Latest records from the field</p>
+            </div>
+            <Link to="/records" className="text-link">View all →</Link>
+          </div>
+          {recent.length === 0 ? (
+            <div className="empty-state">New observations will appear here.</div>
+          ) : (
+            <div className="observation-list">
+              {recent.map((record) => (
+                <div className="observation-row" key={record.id}>
+                  <span className="recent-indicator" aria-hidden="true">•</span>
+                  <div className="observation-main">
+                    <strong className="capitalize">{record.species}</strong>
+                    <span>{record.latitude.toFixed(3)}, {record.longitude.toFixed(3)}</span>
+                  </div>
+                  <div className="observation-side">
+                    <strong>{record.confidence.toFixed(1)}%</strong>
+                    <span>{formatDate(record.timestamp)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </article>
+      </section>
     </div>
   );
 }

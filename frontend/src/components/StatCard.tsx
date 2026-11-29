@@ -1,22 +1,24 @@
 export default function StatCard({
   label,
   value,
-  tone = "default",
+  note,
+  tone = "forest",
+  icon,
 }: {
   label: string;
   value: string | number;
-  tone?: "default" | "warning";
+  note: string;
+  tone?: "forest" | "amber" | "blue" | "sage";
+  icon: string;
 }) {
   return (
-    <div className="bg-white rounded-lg shadow p-4">
-      <p className="text-sm text-gray-500">{label}</p>
-      <p
-        className={`text-2xl font-semibold mt-1 ${
-          tone === "warning" ? "text-amber-600" : "text-gray-900"
-        }`}
-      >
-        {value}
-      </p>
-    </div>
+    <article className="surface-card stat-card">
+      <div className="stat-topline">
+        <span className="stat-label">{label}</span>
+        <span className={`stat-icon stat-icon-${tone}`} aria-hidden="true">{icon}</span>
+      </div>
+      <p className="stat-value">{value.toLocaleString()}</p>
+      <p className="stat-note">{note}</p>
+    </article>
   );
 }
