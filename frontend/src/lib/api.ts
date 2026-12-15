@@ -1,4 +1,12 @@
-import type { PaginatedRecords, RecordFilters, RecordOut, StatsResponse } from "./types";
+import type {
+  MobileDevice,
+  MobileSettings,
+  MobileSettingsUpdate,
+  PaginatedRecords,
+  RecordFilters,
+  RecordOut,
+  StatsResponse,
+} from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "/api/v1/admin";
 const TOKEN_KEY = "admin_access_token";
@@ -65,6 +73,22 @@ export const api = {
   deleteRecord: (id: string) => request<void>(`/records/${id}`, { method: "DELETE" }),
 
   getStats: () => request<StatsResponse>("/stats"),
+
+  getMobileSettings: () => request<MobileSettings>("/mobile-settings"),
+
+  updateMobileSettings: (settings: MobileSettingsUpdate) =>
+    request<MobileSettings>("/mobile-settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
+
+  getMobileSettingsHistory: () =>
+    request<MobileSettings[]>("/mobile-settings/history?limit=50"),
+
+  listMobileDevices: () => request<MobileDevice[]>("/devices"),
+
+  revokeMobileDevice: (deviceId: string) =>
+    request<void>(`/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST" }),
 
   // Export requires the Authorization header, so a plain <a href> link
   // won't carry the token — fetch as a blob and trigger the download instead.

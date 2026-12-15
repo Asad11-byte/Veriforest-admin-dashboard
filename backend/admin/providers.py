@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional, Protocol, Tuple
 
 from .config import settings
+from .mobile_schemas import AppConfig, CachePolicy
 
 
 class RecordsProvider(Protocol):
@@ -49,6 +50,30 @@ class RecordsProvider(Protocol):
         ...
 
     def is_admin(self, user_id: str, email: Optional[str] = None) -> bool:
+        ...
+
+    def get_mobile_settings(self) -> dict:
+        ...
+
+    def save_mobile_settings(self, app_config: dict, cache_policy: dict, actor_id: str) -> dict:
+        ...
+
+    def list_mobile_settings_history(self, limit: int) -> List[dict]:
+        ...
+
+    def enroll_device(self, user_id: str, device: dict) -> Optional[dict]:
+        ...
+
+    def get_device(self, device_id: str) -> Optional[dict]:
+        ...
+
+    def report_device_metrics(self, user_id: str, metrics: dict) -> Optional[dict]:
+        ...
+
+    def list_devices(self) -> List[dict]:
+        ...
+
+    def revoke_device(self, device_id: str, actor_id: str) -> bool:
         ...
 
 
@@ -94,6 +119,8 @@ class FakeRecordsProvider:
         self._records: Dict[str, dict] = {}
         self._admin_user_ids = {"test-admin-uid"}
         self._admin_emails = {"admin@example.com"}
+        self._mobile_settings_history: List[dict] = []
+        self._devices: Dict[str, dict] = {}
 
     def seed(self, records: List[dict]) -> None:
         for r in records:
@@ -161,6 +188,92 @@ class FakeRecordsProvider:
 
     def is_admin(self, user_id: str, email: Optional[str] = None) -> bool:
         return user_id in self._admin_user_ids or (email in self._admin_emails if email else False)
+
+    def get_mobile_settings(self) -> dict:
+        if self._mobile_settings_history:
+            return dict(self._mobile_settings_history[-1])
+        return {
+            "revision": 0,
+            "app_config": AppConfig().model_dump(mode="json"),
+            "cache_policy": CachePolicy().model_dump(mode="json"),
+            "updated_at": None,
+            "updated_by": None,
+        }
+
+    def save_mobile_settings(self, app_config: dict, cache_policy: dict, actor_id: str) -> dict:
+        row = {
+            "revision": len(self._mobile_settings_history) + 1,
+            "app_config": dict(app_config),
+            "cache_policy": dict(cache_policy),
+            "updated_at": datetime.now(timezone.utc),
+            "updated_by": actor_id,
+        }
+        self._mobile_settings_history.append(row)
+        return dict(row)
+
+    def list_mobile_settings_history(self, limit: int) -> List[dict]:
+        return list(reversed(self._mobile_settings_history[-limit:]))
+
+    def enroll_device(self, user_id: str, device: dict) -> Optional[dict]:
+        existing = self._devices.get(device["device_id"])
+        if existing:
+            if (
+                existing["user_id"] != user_id
+                or existing["public_key_pem"] != device["public_key_pem"]
+                or existing.get("revoked_at")
+            ):
+                return None
+            existing["app_version"] = device["app_version"]
+            return dict(existing)
+        now = datetime.now(timezone.utc)
+        row = {
+            **device,
+            "user_id": user_id,
+            "enrolled_at": now,
+            "last_seen_at": now,
+            "metrics_reported_at": None,
+            "battery_percent": None,
+            "storage_used_bytes": None,
+            "storage_total_bytes": None,
+            "revoked_at": None,
+            "revoked_by": None,
+        }
+        self._devices[device["device_id"]] = row
+        return dict(row)
+
+    def get_device(self, device_id: str) -> Optional[dict]:
+        row = self._devices.get(device_id)
+        return dict(row) if row else None
+
+    def report_device_metrics(self, user_id: str, metrics: dict) -> Optional[dict]:
+        row = self._devices.get(metrics["device_id"])
+        if not row or row["user_id"] != user_id or row.get("revoked_at"):
+            return None
+        row.update(
+            {
+                key: value
+                for key, value in metrics.items()
+                if key != "device_id" and value is not None
+            }
+        )
+        row["last_seen_at"] = datetime.now(timezone.utc)
+        row["metrics_reported_at"] = row["last_seen_at"]
+        return dict(row)
+
+    def list_devices(self) -> List[dict]:
+        return sorted(
+            (dict(device) for device in self._devices.values()),
+            key=lambda device: device["enrolled_at"],
+            reverse=True,
+        )
+
+    def revoke_device(self, device_id: str, actor_id: str) -> bool:
+        row = self._devices.get(device_id)
+        if not row or row.get("revoked_at"):
+            return False
+        row["revoked_at"] = datetime.now(timezone.utc)
+        row["revoked_by"] = actor_id
+        return True
 
 
 class SupabaseRecordsProvider:
@@ -276,6 +389,142 @@ class SupabaseRecordsProvider:
             .select("user_id")
             .eq("user_id", user_id)
             .limit(1)
+            .execute()
+        )
+        return bool(res.data)
+
+    def get_mobile_settings(self) -> dict:
+        res = (
+            self.client.table(settings.MOBILE_SETTINGS_TABLE)
+            .select("id,app_config,cache_policy,created_at,actor_id")
+            .order("id", desc=True)
+            .limit(1)
+            .execute()
+        )
+        if not res.data:
+            return {
+                "revision": 0,
+                "app_config": AppConfig().model_dump(mode="json"),
+                "cache_policy": CachePolicy().model_dump(mode="json"),
+                "updated_at": None,
+                "updated_by": None,
+            }
+        row = res.data[0]
+        return {
+            "revision": row["id"],
+            "app_config": row["app_config"],
+            "cache_policy": row["cache_policy"],
+            "updated_at": row["created_at"],
+            "updated_by": row["actor_id"],
+        }
+
+    def save_mobile_settings(self, app_config: dict, cache_policy: dict, actor_id: str) -> dict:
+        res = (
+            self.client.table(settings.MOBILE_SETTINGS_TABLE)
+            .insert(
+                {
+                    "app_config": app_config,
+                    "cache_policy": cache_policy,
+                    "actor_id": actor_id,
+                }
+            )
+            .execute()
+        )
+        row = res.data[0]
+        return {
+            "revision": row["id"],
+            "app_config": row["app_config"],
+            "cache_policy": row["cache_policy"],
+            "updated_at": row["created_at"],
+            "updated_by": row["actor_id"],
+        }
+
+    def list_mobile_settings_history(self, limit: int) -> List[dict]:
+        res = (
+            self.client.table(settings.MOBILE_SETTINGS_TABLE)
+            .select("id,app_config,cache_policy,created_at,actor_id")
+            .order("id", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return [
+            {
+                "revision": row["id"],
+                "app_config": row["app_config"],
+                "cache_policy": row["cache_policy"],
+                "updated_at": row["created_at"],
+                "updated_by": row["actor_id"],
+            }
+            for row in res.data
+        ]
+
+    def enroll_device(self, user_id: str, device: dict) -> Optional[dict]:
+        existing = self.get_device(device["device_id"])
+        if existing:
+            if (
+                existing["user_id"] != user_id
+                or existing["public_key_pem"] != device["public_key_pem"]
+                or existing.get("revoked_at")
+            ):
+                return None
+            res = (
+                self.client.table(settings.MOBILE_DEVICES_TABLE)
+                .update({"app_version": device["app_version"]})
+                .eq("device_id", device["device_id"])
+                .execute()
+            )
+            return res.data[0] if res.data else None
+        res = (
+            self.client.table(settings.MOBILE_DEVICES_TABLE)
+            .insert({**device, "user_id": user_id})
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def get_device(self, device_id: str) -> Optional[dict]:
+        res = (
+            self.client.table(settings.MOBILE_DEVICES_TABLE)
+            .select("*")
+            .eq("device_id", device_id)
+            .limit(1)
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def report_device_metrics(self, user_id: str, metrics: dict) -> Optional[dict]:
+        values = {key: value for key, value in metrics.items() if key != "device_id"}
+        values["last_seen_at"] = datetime.now(timezone.utc).isoformat()
+        values["metrics_reported_at"] = values["last_seen_at"]
+        res = (
+            self.client.table(settings.MOBILE_DEVICES_TABLE)
+            .update(values)
+            .eq("device_id", metrics["device_id"])
+            .eq("user_id", user_id)
+            .is_("revoked_at", "null")
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    def list_devices(self) -> List[dict]:
+        res = (
+            self.client.table(settings.MOBILE_DEVICES_TABLE)
+            .select("*")
+            .order("enrolled_at", desc=True)
+            .execute()
+        )
+        return res.data
+
+    def revoke_device(self, device_id: str, actor_id: str) -> bool:
+        res = (
+            self.client.table(settings.MOBILE_DEVICES_TABLE)
+            .update(
+                {
+                    "revoked_at": datetime.now(timezone.utc).isoformat(),
+                    "revoked_by": actor_id,
+                }
+            )
+            .eq("device_id", device_id)
+            .is_("revoked_at", "null")
             .execute()
         )
         return bool(res.data)

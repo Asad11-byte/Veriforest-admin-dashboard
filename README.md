@@ -124,6 +124,14 @@ admin operations. This is separate from Flutter's mobile sync authentication.
 | `DELETE` | `/api/v1/admin/records/{id}` | Admin bearer token | Soft-delete an observation |
 | `GET` | `/api/v1/admin/stats` | Admin bearer token | Get dashboard statistics |
 | `GET` | `/api/v1/admin/export?format=csv` | Admin bearer token | Export records as CSV or GeoJSON |
+| `GET` | `/api/v1/admin/mobile-settings` | Admin bearer token | Read the active app/cache settings |
+| `PUT` | `/api/v1/admin/mobile-settings` | Admin bearer token | Publish a validated, audited settings revision |
+| `GET` | `/api/v1/admin/mobile-settings/history` | Admin bearer token | Read settings revision history |
+| `GET` | `/api/v1/admin/devices` | Admin bearer token | List enrolled devices and last reported metrics |
+| `POST` | `/api/v1/admin/devices/{device_id}/revoke` | Admin bearer token | Revoke an enrolled device |
+| `GET` | `/api/v1/mobile/config` | Supabase user bearer token | Fetch active app/cache settings |
+| `POST` | `/api/v1/mobile/devices/enroll` | Supabase user bearer token | Bind a P-256 public key to the user/device |
+| `POST` | `/api/v1/mobile/devices/metrics` | Supabase user bearer token | Report app version and opt-in battery/storage metrics |
 | `GET` | `/health` | None | Check backend availability |
 
 ## Project layout
@@ -132,7 +140,7 @@ admin operations. This is separate from Flutter's mobile sync authentication.
 frontend/                 React, Vite, TypeScript admin website
 backend/
   app.py                  FastAPI app and API route mounting
-  admin/                  Auth, sync, records, stats, and export APIs
+  admin/                  Auth, sync, records, mobile config/devices, stats, and export APIs
   requirements.txt        Vercel backend dependencies
   admin/migrations.sql    Supabase schema additions
 vercel.json               Vercel frontend/backend services and routing
@@ -201,6 +209,9 @@ backend. Do not commit credentials or put server secrets in Flutter:
 | `SUPABASE_JWT_SECRET` | Yes for legacy HS256 JWTs | Used by the server to verify Supabase tokens |
 | `ADMIN_RECORDS_TABLE` | No | Defaults to `sapling_records` |
 | `ADMIN_USE_FAKE_PROVIDER` | No | Leave unset or set to `false` in production |
+| `ADMIN_REQUIRE_PROVISIONED_DEVICES` | No | Defaults to `false` for staged rollout; set `true` after the mobile client is upgraded |
+| `ADMIN_MOBILE_DEVICES_TABLE` | No | Defaults to `mobile_devices` |
+| `ADMIN_MOBILE_SETTINGS_TABLE` | No | Defaults to `mobile_settings_versions` |
 
 ## Deploy frontend and backend together on Vercel
 
@@ -228,3 +239,100 @@ use the same domain; Flutter posts to the API route, not to the website page.
 - Map bounding-box filtering uses latitude/longitude comparisons rather than
   PostGIS radius queries. `unique_sites` is an approximation based on rounded
   coordinates.
+
+## Mobile configuration, cache policy, and device lifecycle
+
+The React admin now exposes **Mobile & devices**. Admin-only settings writes
+are validated by Pydantic and appended to `mobile_settings_versions`; that
+append-only row is the settings history and the migration trigger records an
+audit event. Schema v1 currently permits:
+
+- Camera JPEG quality 40–100 and maximum dimensions up to 4096×3072.
+- Inspection confidence 0–100, GPS accuracy 1–1000 m, and GPS/compass flags.
+- A `major.minor.patch` minimum app version. A non-default minimum requires
+  an explicit HTTPS Android update/store URL.
+- Storage quota 64 MiB–20 GiB, retention 0–3650 days (`0` means no automatic
+  purge), and manual/daily/weekly schedule.
+- Only `sqlcipher-aes-gcm-v1`. Admins cannot remotely choose a different
+  algorithm or key. A future crypto migration needs a separate staged,
+  recoverable migration and must not be enabled by changing this setting.
+
+`GET /api/v1/mobile/config` returns the active schema, both policy objects,
+revision, and publish metadata to an authenticated user. Invalid updates are
+rejected and cannot replace the last server revision. This API does not
+execute remote code or directly change camera parameters, purge records, or
+block old app versions. The Flutter client is not in this repository; it
+must validate a response and atomically cache only a complete valid revision.
+When offline, it should continue with the last valid cached revision, or
+built-in safe defaults when no valid cache exists. If it cannot fetch the
+minimum-version policy, it must not strand the user; use the last valid policy
+or defaults. Once a valid minimum is known, the app must compare its version,
+show an update-required screen and use the provided URL when below minimum.
+These Flutter behaviors are a required follow-up, not implemented here.
+
+Cache policy is guidance for that client, not server-side deletion. Only a
+local record already confirmed synced and verified may become purge-eligible
+after the configured retention period. Pending/unsynced records are never
+purged. A missing photo does not make an otherwise eligible verified/synced
+record pending; the client should purge metadata and any remaining photo
+together according to its own safe storage transaction. If no eligible data
+can be removed to satisfy quota, the client must preserve pending data and
+show a clear storage warning. An offline device continues using the last
+policy it received; newly published quota/retention changes take effect after
+the next successful fetch. Local storage enforcement, usage reporting, and
+purge transactions require the absent Flutter project and are not represented
+as implemented by this API.
+
+### Device API and rollout behavior
+
+An authenticated client enrolls with
+`POST /api/v1/mobile/devices/enroll`:
+
+```json
+{
+  "device_id": "installation-generated-id",
+  "public_key_pem": "-----BEGIN PUBLIC KEY----- ...",
+  "app_version": "1.2.0"
+}
+```
+
+Only P-256 EC public keys are accepted. Device ID is unique; an existing
+enrollment cannot silently replace its user or key, and a revoked device
+cannot re-enroll under the same ID. The response exposes the key fingerprint,
+not the public key. Registered sync records must carry `device_id` and a
+base64 ECDSA/SHA-256 `signature`; the API verifies against the stored
+enrollment key and ignores no client-supplied key because sync has no public
+key field. Sign the UTF-8 JSON serialization of the record fields
+`confidence`, `device_id`, `latitude`, `longitude`, `species`, and `timestamp`
+in lexical key order with compact separators and no extra whitespace. Preserve
+the submitted ISO-8601 timestamp string exactly through the signing
+serialization; for example, the server preserves a UTC `Z` timestamp as `Z`.
+The signature property itself is excluded.
+
+For rollout compatibility, `ADMIN_REQUIRE_PROVISIONED_DEVICES` defaults to
+`false`: legacy device-less or unknown-device records can still sync. Once a
+client release enrolls devices and signs records, set it to `true`; then every
+sync record must identify an enrolled active device. Revocation of an
+identified registered device is enforced at the backend immediately and
+rejects subsequent sync. A device revoked while offline learns of this on
+reconnect; the server rejects the sync and the device must retain its pending
+local records for authorized recovery. Revocation never erases local records.
+Before strict mode is enabled, legacy clients that omit their ID cannot be
+securely distinguished or revoked individually.
+
+Metrics are sent through
+`POST /api/v1/mobile/devices/metrics`, authenticated and bound to the
+enrolled user/device. The request accepts app version, optional battery
+percentage, storage used bytes, and total storage bytes. The client should
+send only on an explicit app interaction or a normal foreground sync (not
+background polling); this server endpoint does not initiate tracking. The
+admin UI shows metrics with the last device report time and key fingerprint.
+
+Applying the additive migration in `backend/admin/migrations.sql` is required
+before enabling the new endpoints with Supabase. It adds user/signature
+columns to `sapling_records`, version history, device registry, and audit
+tables/triggers. Deploy the backend and migration before publishing settings.
+Deploy a compatible Flutter client before enabling
+`ADMIN_REQUIRE_PROVISIONED_DEVICES=true`; the client, Android signing/release,
+and store URL remain external prerequisites. No service-role key, admin
+password, or signing private key belongs in Flutter.

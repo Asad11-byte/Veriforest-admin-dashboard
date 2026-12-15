@@ -19,6 +19,13 @@ class AdminSettings:
     # When true, the admin module uses an in-memory fake Supabase client
     # instead of a real network call. Used for local dev / unit tests.
     USE_FAKE_PROVIDER: bool = os.getenv("ADMIN_USE_FAKE_PROVIDER", "false").lower() == "true"
+    REQUIRE_PROVISIONED_DEVICES: bool = (
+        os.getenv("ADMIN_REQUIRE_PROVISIONED_DEVICES", "false").lower() == "true"
+    )
+    MOBILE_DEVICES_TABLE: str = os.getenv("ADMIN_MOBILE_DEVICES_TABLE", "mobile_devices")
+    MOBILE_SETTINGS_TABLE: str = os.getenv(
+        "ADMIN_MOBILE_SETTINGS_TABLE", "mobile_settings_versions"
+    )
 
 
 settings = AdminSettings()

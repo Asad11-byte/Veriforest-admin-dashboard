@@ -7,6 +7,7 @@ const Login = lazy(() => import("./pages/Login"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Records = lazy(() => import("./pages/Records"));
 const MapView = lazy(() => import("./pages/MapView"));
+const MobileSettings = lazy(() => import("./pages/MobileSettings"));
 
 function Layout({ children }: { children: React.ReactNode }) {
   const linkClass = ({ isActive }: { isActive: boolean }) =>
@@ -32,6 +33,9 @@ function Layout({ children }: { children: React.ReactNode }) {
           </NavLink>
           <NavLink to="/map" className={linkClass}>
             <span className="nav-icon" aria-hidden="true">⌖</span> Field map
+          </NavLink>
+          <NavLink to="/mobile-settings" className={linkClass}>
+            <span className="nav-icon" aria-hidden="true">⚙</span> Mobile & devices
           </NavLink>
         </nav>
         <div className="sidebar-footer">
@@ -72,6 +76,9 @@ function Layout({ children }: { children: React.ReactNode }) {
           <NavLink to="/map" className={linkClass}>
             <span className="nav-icon" aria-hidden="true">⌖</span><span>Map</span>
           </NavLink>
+          <NavLink to="/mobile-settings" className={linkClass}>
+            <span className="nav-icon" aria-hidden="true">⚙</span><span>System</span>
+          </NavLink>
         </nav>
       </div>
     </div>
@@ -109,6 +116,14 @@ export default function App() {
               element={
                 <Layout>
                   <MapView />
+                </Layout>
+              }
+            />
+            <Route
+              path="/mobile-settings"
+              element={
+                <Layout>
+                  <MobileSettings />
                 </Layout>
               }
             />

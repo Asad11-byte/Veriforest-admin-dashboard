@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from admin.router import admin_router
+from admin.mobile_routes import mobile_router
 from admin.sync_routes import router as sync_router
 
 app = FastAPI(title="Sapling Verification — Admin API")
@@ -24,6 +25,7 @@ app.add_middleware(
 
 app.include_router(admin_router, prefix="/api/v1/admin", tags=["admin"])
 app.include_router(sync_router, prefix="/api/v1/sync", tags=["sync"])
+app.include_router(mobile_router, prefix="/api/v1/mobile", tags=["mobile"])
 
 
 @app.get("/health")

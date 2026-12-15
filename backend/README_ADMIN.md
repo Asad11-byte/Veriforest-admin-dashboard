@@ -77,6 +77,19 @@ decoding (valid/invalid/missing-subject).
 | DELETE | `/records/{id}` | Soft delete (audit trail preserved) |
 | GET | `/stats` | Totals, species breakdown, daily trend, flagged count |
 | GET | `/export?format=csv\|geojson` | Streamed export of filtered records |
+| GET/PUT | `/mobile-settings` | Read/publish validated mobile configuration and cache policy |
+| GET | `/mobile-settings/history` | Immutable settings revisions |
+| GET | `/devices` | List provisioned devices and reported metrics |
+| POST | `/devices/{device_id}/revoke` | Revoke device; backend rejects subsequent identified sync |
+
+The public authenticated mobile routes mounted at `/api/v1/mobile` are:
+`GET /config`, `POST /devices/enroll`, and `POST /devices/metrics`. See the
+root README's **Mobile configuration, cache policy, and device lifecycle**
+section for request contracts, the P-256 record signature format, safe
+offline behavior expected of the Flutter client, and staged rollout rules.
+The Flutter source is not part of this workspace, so device-side config
+caching, minimum-version UI, metrics collection, and purge enforcement remain
+client integration work.
 
 ### Mobile sync
 
@@ -114,3 +127,7 @@ admin API:
   frontend has a slot for it, but nothing currently uploads an image
   on sync. Add that to the mobile app's sync payload + a Supabase
   Storage bucket if you want photos in the detail drawer.
+- Run `admin/migrations.sql` before using the mobile settings/device APIs.
+  Keep `ADMIN_REQUIRE_PROVISIONED_DEVICES=false` until the mobile client
+  enrolls, signs records, and sends a device ID; then enable strict mode to
+  prevent legacy device-less sync from bypassing per-device revocation.

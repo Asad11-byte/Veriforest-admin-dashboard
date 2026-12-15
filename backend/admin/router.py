@@ -8,10 +8,11 @@ The mobile sync route is mounted separately at /api/v1/sync.
 """
 from fastapi import APIRouter
 
-from . import auth_routes, export, records, stats
+from . import auth_routes, export, mobile_routes, records, stats
 
 admin_router = APIRouter()
 admin_router.include_router(auth_routes.router)
+admin_router.include_router(mobile_routes.admin_mobile_router)
 admin_router.include_router(records.router)
 admin_router.include_router(stats.router)
 admin_router.include_router(export.router)
