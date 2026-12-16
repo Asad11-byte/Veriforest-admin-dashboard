@@ -1,5 +1,6 @@
 import base64
 import json
+import uuid
 from datetime import datetime, timezone
 
 from cryptography.hazmat.primitives import hashes, serialization
@@ -176,7 +177,7 @@ def test_revoked_registered_device_cannot_sync_and_pending_records_are_not_delet
     }
     parsed = SyncRecord.model_validate(signed_data)
     canonical = json.dumps(
-        parsed.model_dump(mode="json", exclude={"signature"}),
+        parsed.model_dump(mode="json", exclude={"signature"}, exclude_unset=True),
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
@@ -227,3 +228,46 @@ def test_strict_enrollment_mode_rejects_legacy_device_less_sync(
         },
     )
     assert response.status_code == 403
+
+
+def test_registered_device_signature_covers_media_digest(client):
+    key = ec.generate_private_key(ec.SECP256R1())
+    public_key = key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode()
+    device_id = "media-device-004"
+    enrolled = client.post(
+        "/api/v1/mobile/devices/enroll",
+        json={
+            "device_id": device_id,
+            "public_key_pem": public_key,
+            "app_version": "1.0.0",
+        },
+    )
+    assert enrolled.status_code == 200
+
+    record = {
+        "species": "kikar",
+        "confidence": 95.5,
+        "latitude": 31.5204,
+        "longitude": 74.3587,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "device_id": device_id,
+        "client_record_id": str(uuid.uuid4()),
+        "image_sha256": "a" * 64,
+    }
+    parsed = SyncRecord.model_validate(record)
+    canonical = json.dumps(
+        parsed.model_dump(mode="json", exclude={"signature"}, exclude_unset=True),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode()
+    record["signature"] = base64.b64encode(
+        key.sign(canonical, ec.ECDSA(hashes.SHA256()))
+    ).decode()
+
+    tampered = {**record, "image_sha256": "b" * 64}
+    assert client.post("/api/v1/sync", json={"records": [tampered]}).status_code == 403
+    assert client.post("/api/v1/sync", json={"records": [record]}).status_code == 422

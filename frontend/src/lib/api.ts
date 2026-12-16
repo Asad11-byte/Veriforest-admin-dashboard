@@ -1,3 +1,4 @@
+import type { GeoJsonObject } from "geojson";
 import type {
   MobileDevice,
   MobileSettings,
@@ -5,6 +6,9 @@ import type {
   PaginatedRecords,
   RecordFilters,
   RecordOut,
+  InspectionBoundary,
+  SpatialCluster,
+  SyncHealth,
   StatsResponse,
 } from "./types";
 
@@ -89,6 +93,43 @@ export const api = {
 
   revokeMobileDevice: (deviceId: string) =>
     request<void>(`/devices/${encodeURIComponent(deviceId)}/revoke`, { method: "POST" }),
+
+  getSyncHealth: () => request<SyncHealth>("/sync-health?limit=100"),
+
+  listBoundaries: () => request<InspectionBoundary[]>("/boundaries"),
+
+  createBoundary: (name: string, geojson: GeoJsonObject) =>
+    request<InspectionBoundary>("/boundaries", {
+      method: "POST",
+      body: JSON.stringify({ name, geojson }),
+    }),
+
+  updateBoundary: (id: string, active: boolean) =>
+    request<InspectionBoundary>(`/boundaries/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ active }),
+    }),
+
+  getSpatialClusters: (radiusM = 50) =>
+    request<SpatialCluster[]>(`/spatial/clusters?radius_m=${radiusM}`),
+
+  async downloadRecordMedia(id: string, mediaType: "image" | "confidence_log" | "gradcam") {
+    const token = getToken();
+    const res = await fetch(
+      `${API_BASE}/records/${encodeURIComponent(id)}/media/${mediaType}`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} },
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail ?? `Media download failed (${res.status})`);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${mediaType}-${id}.encrypted`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  },
 
   // Export requires the Authorization header, so a plain <a href> link
   // won't carry the token — fetch as a blob and trigger the download instead.

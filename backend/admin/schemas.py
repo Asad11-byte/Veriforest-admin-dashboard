@@ -27,7 +27,15 @@ class RecordOut(BaseModel):
     longitude: float
     timestamp: datetime
     device_id: Optional[str] = None
+    client_record_id: Optional[str] = None
     image_url: Optional[str] = None
+    image_sha256: Optional[str] = None
+    confidence_log_sha256: Optional[str] = None
+    gradcam_sha256: Optional[str] = None
+    image_storage_path: Optional[str] = None
+    confidence_log_storage_path: Optional[str] = None
+    gradcam_storage_path: Optional[str] = None
+    historical_location_matches: int = Field(default=0, ge=0)
     flagged: bool = False
     flag_reason: Optional[str] = None
     is_deleted: bool = False

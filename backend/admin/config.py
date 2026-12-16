@@ -26,6 +26,12 @@ class AdminSettings:
     MOBILE_SETTINGS_TABLE: str = os.getenv(
         "ADMIN_MOBILE_SETTINGS_TABLE", "mobile_settings_versions"
     )
+    SYNC_MEDIA_BUCKET: str = os.getenv("ADMIN_SYNC_MEDIA_BUCKET", "sync-media")
+    SYNC_MIN_CONFIDENCE: float = float(os.getenv("ADMIN_SYNC_MIN_CONFIDENCE", "70"))
+    SYNC_MAX_FUTURE_SKEW_SECONDS: int = int(
+        os.getenv("ADMIN_SYNC_MAX_FUTURE_SKEW_SECONDS", "300")
+    )
+    SPATIAL_MATCH_RADIUS_M: float = float(os.getenv("ADMIN_SPATIAL_MATCH_RADIUS_M", "50"))
 
 
 settings = AdminSettings()

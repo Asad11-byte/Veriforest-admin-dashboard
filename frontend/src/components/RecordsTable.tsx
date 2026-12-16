@@ -15,6 +15,7 @@ export default function RecordsTable({
   const [correctedSpecies, setCorrectedSpecies] = useState("");
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [downloadingMedia, setDownloadingMedia] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   function openDrawer(r: RecordOut) {
@@ -46,6 +47,19 @@ export default function RecordsTable({
       onChanged();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : "Could not remove this record.");
+    }
+  }
+
+  async function downloadMedia(mediaType: "image" | "confidence_log" | "gradcam") {
+    if (!selected) return;
+    setDownloadingMedia(mediaType);
+    setActionError(null);
+    try {
+      await api.downloadRecordMedia(selected.id, mediaType);
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : "Could not download encrypted media.");
+    } finally {
+      setDownloadingMedia(null);
     }
   }
 
@@ -138,6 +152,14 @@ export default function RecordsTable({
 
             {selected.image_url ? (
               <img src={selected.image_url} alt="Sapling observed in the field" className="detail-image" />
+            ) : selected.image_sha256 ? (
+              <div className="detail-image-placeholder">
+                <span aria-hidden="true">🔒</span>
+                Encrypted image attached; download to transfer it to an authorized viewer.
+                <button type="button" className="secondary-button" onClick={() => downloadMedia("image")}>
+                  {downloadingMedia === "image" ? "Downloading…" : "Download encrypted image"}
+                </button>
+              </div>
             ) : (
               <div className="detail-image-placeholder">
                 <span aria-hidden="true">✳</span>
@@ -158,6 +180,10 @@ export default function RecordsTable({
                 <dt className="text-gray-500">Captured</dt>
                 <dd>{new Date(selected.timestamp).toLocaleString()}</dd>
               </div>
+              <div>
+                <dt className="text-gray-500">Nearby historical observations</dt>
+                <dd>{selected.historical_location_matches}</dd>
+              </div>
               {selected.flagged && (
                 <div>
                   <dt className="text-gray-500">Flag reason</dt>
@@ -165,6 +191,22 @@ export default function RecordsTable({
                 </div>
               )}
             </dl>
+
+            {(selected.confidence_log_sha256 || selected.gradcam_sha256) && (
+              <div className="record-media-actions">
+                <h3 className="panel-title">Encrypted inspection files</h3>
+                {selected.confidence_log_sha256 && (
+                  <button type="button" className="secondary-button" onClick={() => downloadMedia("confidence_log")} disabled={downloadingMedia !== null}>
+                    {downloadingMedia === "confidence_log" ? "Downloading…" : "Download confidence log"}
+                  </button>
+                )}
+                {selected.gradcam_sha256 && (
+                  <button type="button" className="secondary-button" onClick={() => downloadMedia("gradcam")} disabled={downloadingMedia !== null}>
+                    {downloadingMedia === "gradcam" ? "Downloading…" : "Download Grad-CAM file"}
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="correction-form">
               <div>

@@ -47,7 +47,8 @@ Example request:
       "latitude": 31.5204,
       "longitude": 74.3587,
       "timestamp": "2026-11-29T10:43:25Z",
-      "device_id": "optional-device-id"
+      "device_id": "optional-device-id",
+      "client_record_id": "550e8400-e29b-41d4-a716-446655440000"
     }
   ]
 }
@@ -55,7 +56,8 @@ Example request:
 
 The `records` array may contain up to 500 records. `device_id` is optional;
 `confidence` must be between 0 and 100, latitude between -90 and 90, and
-longitude between -180 and 180. Timestamps should be ISO 8601. A successful
+longitude between -180 and 180. Timestamps must be timezone-aware ISO 8601
+values and cannot be more than five minutes in the future. A successful
 response looks like:
 
 ```json
@@ -64,9 +66,16 @@ response looks like:
 
 The endpoint requires a valid Supabase Auth user access token, but the user
 does not need to be an admin. Flutter must never contain the Supabase
-service-role key or JWT secret. The endpoint currently does not support
-idempotency keys, so retrying a request whose response was lost can create
-duplicate records.
+service-role key or JWT secret. Include a stable UUID `client_record_id` for
+each inspection. Retries with the same ID and signed content are
+deduplicated; reusing the ID for different content returns `409`. Legacy
+records without an ID are deduplicated by their normalized signed content.
+The `accepted` count may be zero when every record in a retry was already
+stored.
+
+The JSON body may be sent compressed with `Content-Encoding: gzip`; the API
+limits compressed batches to 5 MB and expanded JSON to 10 MB. The compressed
+body must still contain the same JSON batch schema.
 
 Flutter should obtain the access token from the signed-in Supabase session
 and send it with the request. For example, using the `supabase_flutter` and
@@ -117,12 +126,20 @@ admin operations. This is separate from Flutter's mobile sync authentication.
 | Method | Path | Authentication | Purpose |
 |---|---|---|---|
 | `POST` | `/api/v1/sync` | Supabase Auth user access token | Submit mobile observations |
+| `POST` | `/api/v1/sync/uploads` | Supabase Auth user access token | Start a chunked media upload |
+| `PUT` | `/api/v1/sync/uploads/{upload_id}/chunks/{index}` | Supabase Auth user access token | Upload one 5 MB-or-smaller chunk |
+| `POST` | `/api/v1/sync/uploads/{upload_id}/complete` | Supabase Auth user access token | Verify SHA-256 and receive completion receipt |
 | `POST` | `/api/v1/admin/login` | Email and password; account must be an admin | Obtain dashboard access token |
 | `GET` | `/api/v1/admin/records` | Admin bearer token | List/filter observations |
 | `GET` | `/api/v1/admin/records/{id}` | Admin bearer token | Get an observation |
 | `PATCH` | `/api/v1/admin/records/{id}` | Admin bearer token | Correct its species |
 | `DELETE` | `/api/v1/admin/records/{id}` | Admin bearer token | Soft-delete an observation |
 | `GET` | `/api/v1/admin/stats` | Admin bearer token | Get dashboard statistics |
+| `GET` | `/api/v1/admin/sync-health` | Admin bearer token | View seven-day sync traffic, retries, rejection, and review counts |
+| `GET` / `POST` | `/api/v1/admin/boundaries` | Admin bearer token | List or add PostGIS inspection polygons |
+| `PATCH` | `/api/v1/admin/boundaries/{id}` | Admin bearer token | Activate or deactivate a boundary |
+| `GET` | `/api/v1/admin/spatial/clusters?radius_m=50` | Admin bearer token | Run PostGIS spatial clustering |
+| `GET` | `/api/v1/admin/records/{id}/media/{image\|confidence_log\|gradcam}` | Admin bearer token | Download the attached opaque encrypted media |
 | `GET` | `/api/v1/admin/export?format=csv` | Admin bearer token | Export records as CSV or GeoJSON |
 | `GET` | `/api/v1/admin/mobile-settings` | Admin bearer token | Read the active app/cache settings |
 | `PUT` | `/api/v1/admin/mobile-settings` | Admin bearer token | Publish a validated, audited settings revision |
@@ -194,8 +211,9 @@ service-role key to write/read the records table.
 1. Ensure the existing `sapling_records` table has the observation fields
    `species`, `confidence`, `latitude`, `longitude`, and `timestamp`.
 2. Run [`backend/admin/migrations.sql`](backend/admin/migrations.sql) against
-   the Supabase project. It adds admin/dashboard columns and creates the
-   `admins` allowlist table.
+   the Supabase project. It adds admin/dashboard columns, enables PostGIS,
+   creates the private `sync-media` Storage bucket, inspection-boundary and
+   sync metadata tables, spatial indexes, and the `admins` allowlist table.
 3. Create dashboard admin users in Supabase Auth, then add their user IDs and
    emails to `admins`.
 
@@ -212,6 +230,10 @@ backend. Do not commit credentials or put server secrets in Flutter:
 | `ADMIN_REQUIRE_PROVISIONED_DEVICES` | No | Defaults to `false` for staged rollout; set `true` after the mobile client is upgraded |
 | `ADMIN_MOBILE_DEVICES_TABLE` | No | Defaults to `mobile_devices` |
 | `ADMIN_MOBILE_SETTINGS_TABLE` | No | Defaults to `mobile_settings_versions` |
+| `ADMIN_SYNC_MEDIA_BUCKET` | No | Defaults to `sync-media`; if changed, create/configure the same private bucket in the migration |
+| `ADMIN_SYNC_MIN_CONFIDENCE` | No | Defaults to `70`; lower-confidence records enter the review queue |
+| `ADMIN_SYNC_MAX_FUTURE_SKEW_SECONDS` | No | Defaults to `300`; rejects timestamps too far in the future |
+| `ADMIN_SPATIAL_MATCH_RADIUS_M` | No | Defaults to `50`; PostGIS radius for historical location matching |
 
 ## Deploy frontend and backend together on Vercel
 
@@ -230,15 +252,54 @@ For example, if the production domain is
 `https://your-production-domain.vercel.app/api/v1/sync`. The API and website
 use the same domain; Flutter posts to the API route, not to the website page.
 
-## Current limitations
+## Sync gateway, media recovery, and spatial review
 
-- Sync retries are not idempotent; an ambiguous network failure may result in
-  a duplicate insert if the same batch is retried.
-- Photo uploads are not implemented. `image_url` is available to the
-  dashboard, but sync does not currently upload photos.
-- Map bounding-box filtering uses latitude/longitude comparisons rather than
-  PostGIS radius queries. `unique_sites` is an approximation based on rounded
-  coordinates.
+The mobile API accepts JSON batches directly or gzip-compressed JSON batches.
+Each uploaded inspection can include a stable `client_record_id` and optional
+`image_sha256`, `confidence_log_sha256`, and `gradcam_sha256` values. Include
+the relevant media digest in the signed record metadata. When a digest is
+present, the server requires a completed matching upload before persisting the
+inspection.
+
+For each media file, generate a unique `upload_id` and call
+`POST /api/v1/sync/uploads` with `client_record_id`, optional `device_id`,
+`media_type` (`image`, `confidence_log`, or `gradcam`), the SHA-256 digest,
+and byte length (1–50,000,000 bytes). Send each chunk as raw bytes with
+`PUT /api/v1/sync/uploads/{upload_id}/chunks/{index}`; chunks are 5,000,000
+bytes except the final chunk. Re-sending an identical chunk is safe; a
+different body at an already-used chunk index conflicts. Complete with
+`POST /api/v1/sync/uploads/{upload_id}/complete`. The response contains a
+receipt only after all chunks are assembled and the complete byte stream
+matches the declared digest. Keep local records until the subsequent batch
+sync is accepted; a media receipt alone does not confirm that observation
+metadata was stored.
+
+Media is treated as opaque ciphertext and stored in a private Supabase
+Storage bucket; the server does not hold decryption keys or claim to verify
+that client bytes are actually encrypted. The server verifies the byte-level
+SHA-256 against the digest covered by the device signature. Only admins can
+download the stored files, and downloads remain encrypted. The Flutter client
+must encrypt before upload, retain its keys locally, and decrypt only in an
+authorized client/viewer.
+
+`backend/admin/migrations.sql` creates a PostGIS `geography(Point, 4326)`
+column and GIST index for records, a GIST-indexed polygon table, and RPCs for
+containment checks (`ST_Covers`), historical matching (`ST_DWithin`), and
+clustering (`ST_ClusterDBSCAN`). Add or activate/deactivate polygons from the
+React Field map page using Polygon/MultiPolygon GeoJSON. Once at least one
+active boundary exists, incoming records outside all active polygons are
+flagged; below-threshold confidence records are also flagged. Both reasons
+are visible in the review queue. Cluster radii use EPSG:3857 meter units and
+are best suited to a regional field area.
+
+The React admin exposes seven-day request/accept/retry/rejection/review and
+media-upload/verified-byte metrics, boundary management, spatial clusters,
+and downloads for encrypted media. This repository still does not contain the
+Flutter app: the client must adopt the upload protocol, gzip option, stable
+record IDs, signature fields, encryption, retry persistence, and receipt-based
+queue cleanup.
+`unique_sites` remains a rounded-coordinate approximation in dashboard
+statistics; PostGIS matching and clustering are available separately.
 
 ## Mobile configuration, cache policy, and device lifecycle
 
@@ -304,10 +365,11 @@ base64 ECDSA/SHA-256 `signature`; the API verifies against the stored
 enrollment key and ignores no client-supplied key because sync has no public
 key field. Sign the UTF-8 JSON serialization of the record fields
 `confidence`, `device_id`, `latitude`, `longitude`, `species`, and `timestamp`
-in lexical key order with compact separators and no extra whitespace. Preserve
-the submitted ISO-8601 timestamp string exactly through the signing
-serialization; for example, the server preserves a UTC `Z` timestamp as `Z`.
-The signature property itself is excluded.
+in lexical key order with compact separators and no extra whitespace. Include
+`client_record_id` and each media SHA-256 field when present; omit optional
+fields that were not supplied. The `signature` property is excluded. Serialize
+timestamp as timezone-aware ISO-8601 (a UTC `Z` timestamp remains `Z`) and
+numeric values as the parsed JSON numbers sent to the API.
 
 For rollout compatibility, `ADMIN_REQUIRE_PROVISIONED_DEVICES` defaults to
 `false`: legacy device-less or unknown-device records can still sync. Once a
@@ -328,10 +390,12 @@ send only on an explicit app interaction or a normal foreground sync (not
 background polling); this server endpoint does not initiate tracking. The
 admin UI shows metrics with the last device report time and key fingerprint.
 
-Applying the additive migration in `backend/admin/migrations.sql` is required
-before enabling the new endpoints with Supabase. It adds user/signature
-columns to `sapling_records`, version history, device registry, and audit
-tables/triggers. Deploy the backend and migration before publishing settings.
+Applying the migration in `backend/admin/migrations.sql` is required before
+enabling sync uploads, PostGIS checks, or spatial admin endpoints with
+Supabase. It adds user/signature/idempotency and media columns to
+`sapling_records`, version history, device registry, audit tables/triggers,
+sync metadata, and the private Storage bucket. Deploy the backend and
+migration before publishing settings.
 Deploy a compatible Flutter client before enabling
 `ADMIN_REQUIRE_PROVISIONED_DEVICES=true`; the client, Android signing/release,
 and store URL remain external prerequisites. No service-role key, admin

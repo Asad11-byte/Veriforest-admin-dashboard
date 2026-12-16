@@ -303,6 +303,40 @@ button:disabled {
   box-shadow: 0 2px 6px rgba(23, 45, 31, .025);
 }
 
+.sync-health-panel {
+  margin-bottom: 20px;
+  padding: 18px;
+}
+
+.sync-health-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.sync-health-metrics > div {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid #edf1ee;
+  border-radius: 9px;
+  background: #fbfcfb;
+}
+
+.sync-health-metrics strong {
+  color: #234b36;
+  font-size: 19px;
+}
+
+.sync-health-metrics span {
+  color: #77847a;
+  font-size: 10px;
+}
+
+.sync-health-recent { margin-top: 22px; }
+.sync-health-recent .panel-title { margin-bottom: 10px; }
+
 .panel-heading {
   display: flex;
   align-items: center;
@@ -1180,6 +1214,59 @@ button:disabled {
 .map-page { min-width: 0; }
 .map-heading { margin-bottom: 19px; }
 
+.spatial-tools {
+  margin-bottom: 17px;
+  padding: 17px;
+}
+
+.boundary-form {
+  display: grid;
+  grid-template-columns: minmax(170px, .7fr) minmax(300px, 2fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin-top: 15px;
+}
+
+.boundary-form label {
+  display: grid;
+  gap: 6px;
+}
+
+.boundary-geojson {
+  min-height: 64px;
+  padding: 8px 10px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10px;
+}
+
+.boundary-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 13px;
+}
+
+.boundary-chip {
+  padding: 5px 9px;
+  border: 1px solid #dfe9e2;
+  border-radius: 20px;
+  background: #f5f9f6;
+  color: #3e6249;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.boundary-chip:hover:not(:disabled) { border-color: #9fbaa6; }
+.boundary-chip-inactive { background: #f6f7f6; color: #818a83; }
+
+.record-media-actions {
+  display: grid;
+  gap: 8px;
+  margin: 18px 0;
+}
+
 .map-result-count {
   display: inline-flex;
   min-height: 35px;
@@ -1506,6 +1593,8 @@ button:disabled {
 }
 
 @media (max-width: 760px) {
+  .sync-health-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .boundary-form { grid-template-columns: minmax(0, 1fr); }
   .dashboard-grid,
   .dashboard-grid-bottom {
     grid-template-columns: minmax(0, 1fr);
@@ -1539,6 +1628,9 @@ button:disabled {
 }
 
 @media (max-width: 460px) {
+  .sync-health-panel, .spatial-tools { padding: 14px 12px; }
+  .sync-health-metrics { gap: 7px; }
+  .sync-health-metrics > div { padding: 9px; }
   .stat-card { padding: 14px 12px; }
   .stat-label { font-size: 10px; }
   .stat-note { font-size: 9px; }

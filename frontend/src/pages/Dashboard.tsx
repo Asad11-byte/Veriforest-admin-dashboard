@@ -10,7 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import { api } from "../lib/api";
-import type { RecordOut, StatsResponse } from "../lib/types";
+import type { RecordOut, StatsResponse, SyncHealth } from "../lib/types";
 import StatCard from "../components/StatCard";
 
 function formatDate(value: string) {
@@ -21,10 +21,16 @@ function formatDate(value: string) {
   });
 }
 
+function formatBytes(value: number) {
+  if (value < 1_000_000) return `${Math.round(value / 1_000)} KB`;
+  return `${(value / 1_000_000).toFixed(1)} MB`;
+}
+
 export default function Dashboard() {
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [flagged, setFlagged] = useState<RecordOut[]>([]);
   const [recent, setRecent] = useState<RecordOut[]>([]);
+  const [syncHealth, setSyncHealth] = useState<SyncHealth | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -34,11 +40,13 @@ export default function Dashboard() {
       api.getStats(),
       api.listRecords({ flagged: true, page: 1, page_size: 5 }),
       api.listRecords({ page: 1, page_size: 5 }),
+      api.getSyncHealth(),
     ])
-      .then(([nextStats, flaggedRecords, recentRecords]) => {
+      .then(([nextStats, flaggedRecords, recentRecords, nextSyncHealth]) => {
         setStats(nextStats);
         setFlagged(flaggedRecords.items);
         setRecent(recentRecords.items);
+        setSyncHealth(nextSyncHealth);
       })
       .catch((e: unknown) =>
         setError(e instanceof Error ? e.message : "Could not load dashboard data."),
@@ -156,6 +164,52 @@ export default function Dashboard() {
           icon="⌖"
         />
       </section>
+
+      {syncHealth && (
+        <section className="surface-card sync-health-panel" aria-label="Sync gateway health">
+          <div className="panel-heading">
+            <div>
+              <h2 className="panel-title">Sync gateway health</h2>
+              <p className="panel-subtitle">Mobile sync activity · last {syncHealth.period_days} days</p>
+            </div>
+            <Link to="/map" className="text-link">Manage spatial boundaries →</Link>
+          </div>
+          <div className="sync-health-metrics">
+            <div><strong>{syncHealth.requests.toLocaleString()}</strong><span>Requests</span></div>
+            <div><strong>{syncHealth.accepted.toLocaleString()}</strong><span>Records accepted</span></div>
+            <div><strong>{syncHealth.duplicates.toLocaleString()}</strong><span>Retries deduplicated</span></div>
+            <div><strong>{syncHealth.rejected.toLocaleString()}</strong><span>Requests rejected</span></div>
+            <div><strong>{syncHealth.flagged.toLocaleString()}</strong><span>Records flagged</span></div>
+            <div><strong>{syncHealth.uploads_started.toLocaleString()}</strong><span>Media uploads started</span></div>
+            <div><strong>{syncHealth.uploads_completed.toLocaleString()}</strong><span>Media uploads completed</span></div>
+            <div><strong>{formatBytes(syncHealth.media_bytes)}</strong><span>Verified media received</span></div>
+          </div>
+          {syncHealth.recent.length > 0 && (
+            <div className="sync-health-recent">
+              <h3 className="panel-title">Recent sync attempts</h3>
+              <div className="table-scroll">
+                <table className="records-table">
+                  <thead>
+                    <tr><th>Time</th><th>Device</th><th>Result</th><th>Accepted</th><th>Duplicates</th><th>Flagged</th></tr>
+                  </thead>
+                  <tbody>
+                    {syncHealth.recent.slice(0, 8).map((event, index) => (
+                      <tr key={`${event.created_at}-${event.device_id ?? "legacy"}-${index}`}>
+                        <td>{new Date(event.created_at).toLocaleString()}</td>
+                        <td>{event.device_id ?? "Legacy / unregistered"}</td>
+                        <td><span className={`status-pill ${event.outcome === "accepted" ? "status-pill-verified" : "status-pill-review"}`}>{event.outcome}</span></td>
+                        <td>{event.accepted}</td>
+                        <td>{event.duplicates}</td>
+                        <td>{event.flagged}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="dashboard-grid">
         <article className="surface-card chart-panel">

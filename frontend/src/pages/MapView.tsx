@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import {
   CircleMarker,
+  GeoJSON as GeoJSONLayer,
   MapContainer,
   Popup,
   TileLayer,
   useMap,
 } from "react-leaflet";
 import { LatLngBounds } from "leaflet";
+import type { GeoJsonObject } from "geojson";
 import "leaflet/dist/leaflet.css";
 import { api } from "../lib/api";
-import type { RecordOut } from "../lib/types";
+import type { InspectionBoundary, RecordOut, SpatialCluster } from "../lib/types";
 
 const PAGE_SIZE = 200;
 const SPECIES_COLORS: Record<string, string> = {
@@ -48,8 +50,35 @@ export default function MapView() {
   const [page, setPage] = useState(1);
   const [species, setSpecies] = useState("");
   const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [boundaries, setBoundaries] = useState<InspectionBoundary[]>([]);
+  const [clusters, setClusters] = useState<SpatialCluster[]>([]);
+  const [showClusters, setShowClusters] = useState(true);
+  const [boundaryName, setBoundaryName] = useState("");
+  const [boundaryGeoJson, setBoundaryGeoJson] = useState("");
+  const [savingBoundary, setSavingBoundary] = useState(false);
+  const [updatingBoundary, setUpdatingBoundary] = useState<string | null>(null);
+  const [spatialError, setSpatialError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([api.listBoundaries(), api.getSpatialClusters()])
+      .then(([nextBoundaries, nextClusters]) => {
+        if (!active) return;
+        setBoundaries(nextBoundaries);
+        setClusters(nextClusters);
+        setSpatialError(null);
+      })
+      .catch((e: unknown) => {
+        if (active) {
+          setSpatialError(e instanceof Error ? e.message : "Could not load PostGIS layers.");
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -83,6 +112,42 @@ export default function MapView() {
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+  async function addBoundary(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSpatialError(null);
+    let geometry: GeoJsonObject;
+    try {
+      geometry = JSON.parse(boundaryGeoJson) as GeoJsonObject;
+    } catch {
+      setSpatialError("Enter valid GeoJSON for a Polygon or MultiPolygon.");
+      return;
+    }
+    setSavingBoundary(true);
+    try {
+      const saved = await api.createBoundary(boundaryName.trim(), geometry);
+      setBoundaries((current) => [saved, ...current]);
+      setBoundaryName("");
+      setBoundaryGeoJson("");
+    } catch (e) {
+      setSpatialError(e instanceof Error ? e.message : "Could not save this boundary.");
+    } finally {
+      setSavingBoundary(false);
+    }
+  }
+
+  async function toggleBoundary(boundary: InspectionBoundary) {
+    setSpatialError(null);
+    setUpdatingBoundary(boundary.id);
+    try {
+      const updated = await api.updateBoundary(boundary.id, !boundary.active);
+      setBoundaries((current) => current.map((item) => item.id === updated.id ? updated : item));
+    } catch (e) {
+      setSpatialError(e instanceof Error ? e.message : "Could not update this boundary.");
+    } finally {
+      setUpdatingBoundary(null);
+    }
+  }
+
   return (
     <div className="map-page">
       <div className="page-heading map-heading">
@@ -98,6 +163,67 @@ export default function MapView() {
           {total.toLocaleString()} {total === 1 ? "observation" : "observations"}
         </div>
       </div>
+
+      {spatialError && <p className="error-message">{spatialError}</p>}
+
+      <section className="surface-card spatial-tools" aria-label="Spatial engine controls">
+        <div className="panel-heading">
+          <div>
+            <h2 className="panel-title">PostGIS spatial engine</h2>
+            <p className="panel-subtitle">Manage containment polygons and inspect database clusters.</p>
+          </div>
+          <label className="map-flag-filter">
+            <input
+              type="checkbox"
+              checked={showClusters}
+              onChange={(event) => setShowClusters(event.target.checked)}
+            />
+            <span>Show {clusters.length} clusters</span>
+          </label>
+        </div>
+        <form className="boundary-form" onSubmit={addBoundary}>
+          <label>
+            <span className="filter-label">Boundary name</span>
+            <input
+              className="filter-input"
+              value={boundaryName}
+              onChange={(event) => setBoundaryName(event.target.value)}
+              maxLength={120}
+              required
+              placeholder="Example: North planting plot"
+            />
+          </label>
+          <label>
+            <span className="filter-label">Polygon GeoJSON</span>
+            <textarea
+              className="filter-input boundary-geojson"
+              value={boundaryGeoJson}
+              onChange={(event) => setBoundaryGeoJson(event.target.value)}
+              required
+              placeholder='{"type":"Polygon","coordinates":[[[longitude,latitude],...]]}'
+            />
+          </label>
+          <button type="submit" className="primary-button" disabled={savingBoundary}>
+            {savingBoundary ? "Saving boundary…" : "Add boundary"}
+          </button>
+        </form>
+        <div className="boundary-list" aria-label="Configured boundaries">
+          {boundaries.length === 0 ? (
+            <span className="panel-subtitle">No boundaries configured; containment checks are inactive.</span>
+          ) : boundaries.map((boundary) => (
+            <button
+              type="button"
+              className={`boundary-chip ${boundary.active ? "" : "boundary-chip-inactive"}`}
+              key={boundary.id}
+              onClick={() => toggleBoundary(boundary)}
+              disabled={updatingBoundary === boundary.id}
+              aria-label={`${boundary.active ? "Deactivate" : "Activate"} ${boundary.name} boundary`}
+            >
+              {boundary.name} · {updatingBoundary === boundary.id ? "Saving…" : boundary.active ? "Active" : "Inactive"}
+            </button>
+          ))}
+        </div>
+      </section>
 
       <section className="surface-card map-workspace">
         <div className="map-toolbar">
@@ -167,6 +293,23 @@ export default function MapView() {
               attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             />
             <FitRecords records={records} />
+            {boundaries.filter((boundary) => boundary.active).map((boundary) => (
+              <GeoJSONLayer
+                key={boundary.id}
+                data={boundary.geojson}
+                style={() => ({ color: "#174b37", fillColor: "#6fa884", fillOpacity: 0.12, weight: 2 })}
+              />
+            ))}
+            {showClusters && clusters.map((cluster, index) => (
+              <CircleMarker
+                key={`cluster-${index}`}
+                center={[cluster.latitude, cluster.longitude]}
+                radius={Math.min(18, 7 + Math.log2(cluster.count))}
+                pathOptions={{ color: "#8d5a14", fillColor: "#e8b44e", fillOpacity: 0.52, weight: 2 }}
+              >
+                <Popup>{cluster.count} historical observations in this cluster</Popup>
+              </CircleMarker>
+            ))}
             {records.map((record) => {
               const color = SPECIES_COLORS[record.species] ?? SPECIES_COLORS.other;
               return (

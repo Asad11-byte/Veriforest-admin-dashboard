@@ -12,7 +12,10 @@ providers (e.g. in tests) is a single dependency override.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+import hashlib
+import json
+import math
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Protocol, Tuple
 
 from .config import settings
@@ -76,6 +79,53 @@ class RecordsProvider(Protocol):
     def revoke_device(self, device_id: str, actor_id: str) -> bool:
         ...
 
+    def create_media_upload(self, user_id: str, upload: dict) -> Optional[dict]:
+        ...
+
+    def get_media_upload(self, user_id: str, upload_id: str) -> Optional[dict]:
+        ...
+
+    def put_media_chunk(
+        self, user_id: str, upload_id: str, index: int, data: bytes, digest: str
+    ) -> bool:
+        ...
+
+    def complete_media_upload(self, user_id: str, upload_id: str) -> Optional[dict]:
+        ...
+
+    def get_completed_media(
+        self, user_id: str, client_record_id: str, media_type: str, digest: Optional[str] = None
+    ) -> Optional[dict]:
+        ...
+
+    def download_record_media(self, record_id: str, media_type: str) -> Optional[bytes]:
+        ...
+
+    def record_sync_event(self, event: dict) -> None:
+        ...
+
+    def get_sync_health(self, limit: int) -> dict:
+        ...
+
+    def check_location(self, longitude: float, latitude: float, radius_m: float) -> dict:
+        ...
+
+    def list_boundaries(self) -> List[dict]:
+        ...
+
+    def create_boundary(self, name: str, geojson: dict, actor_id: str) -> dict:
+        ...
+
+    def update_boundary(self, boundary_id: str, active: bool, actor_id: str) -> Optional[dict]:
+        ...
+
+    def get_spatial_clusters(self, radius_m: float) -> List[dict]:
+        ...
+
+
+class DuplicateSubmissionConflict(Exception):
+    """A stable client submission ID was reused for different signed data."""
+
 
 def _matches_filters(
     r: dict,
@@ -121,6 +171,10 @@ class FakeRecordsProvider:
         self._admin_emails = {"admin@example.com"}
         self._mobile_settings_history: List[dict] = []
         self._devices: Dict[str, dict] = {}
+        self._media_uploads: Dict[str, dict] = {}
+        self._media_objects: Dict[Tuple[str, str, str], dict] = {}
+        self._sync_events: List[dict] = []
+        self._boundaries: List[dict] = []
 
     def seed(self, records: List[dict]) -> None:
         for r in records:
@@ -132,8 +186,32 @@ class FakeRecordsProvider:
             self._records[r["id"]] = r
 
     def insert_records(self, records: List[dict]) -> int:
-        self.seed([dict(record) for record in records])
-        return len(records)
+        by_key = {
+            record.get("submission_key"): record
+            for record in self._records.values()
+            if record.get("submission_key")
+        }
+        pending = {}
+        for source in records:
+            record = dict(source)
+            key = record.get("submission_key")
+            existing = by_key.get(key) or pending.get(key) if key else None
+            if existing:
+                if existing.get("payload_hash") != record.get("payload_hash"):
+                    raise DuplicateSubmissionConflict
+            elif key:
+                pending[key] = record
+        inserted = 0
+        for source in records:
+            record = dict(source)
+            key = record.get("submission_key")
+            if key and key in by_key:
+                continue
+            self.seed([record])
+            if key:
+                by_key[key] = record
+            inserted += 1
+        return inserted
 
     def list_records(
         self,
@@ -275,12 +353,256 @@ class FakeRecordsProvider:
         row["revoked_by"] = actor_id
         return True
 
+    def create_media_upload(self, user_id: str, upload: dict) -> Optional[dict]:
+        upload_id = upload["upload_id"]
+        row = self._media_uploads.get(upload_id)
+        if row:
+            if row["user_id"] != user_id or any(
+                row[key] != value for key, value in upload.items() if key != "upload_id"
+            ):
+                return None
+            return {key: value for key, value in row.items() if key != "chunks"}
+        self._media_uploads[upload_id] = {
+            **upload,
+            "user_id": user_id,
+            "status": "uploading",
+            "chunks": {},
+            "created_at": datetime.now(timezone.utc),
+            "completed_at": None,
+            "object_path": None,
+        }
+        return self.get_media_upload(user_id, upload_id)
+
+    def get_media_upload(self, user_id: str, upload_id: str) -> Optional[dict]:
+        row = self._media_uploads.get(upload_id)
+        if not row or row["user_id"] != user_id:
+            return None
+        return {key: value for key, value in row.items() if key != "chunks"}
+
+    def put_media_chunk(
+        self, user_id: str, upload_id: str, index: int, data: bytes, digest: str
+    ) -> bool:
+        row = self._media_uploads.get(upload_id)
+        if not row or row["user_id"] != user_id or row["status"] != "uploading":
+            return False
+        existing = row["chunks"].get(index)
+        if existing:
+            return existing["sha256"] == digest and existing["size"] == len(data)
+        row["chunks"][index] = {"data": data, "sha256": digest, "size": len(data)}
+        return True
+
+    def complete_media_upload(self, user_id: str, upload_id: str) -> Optional[dict]:
+        row = self._media_uploads.get(upload_id)
+        if not row or row["user_id"] != user_id:
+            return None
+        if row["status"] == "completed":
+            return self.get_media_upload(user_id, upload_id)
+        chunks = row["chunks"]
+        if len(chunks) != row["total_chunks"] or any(
+            index not in chunks for index in range(row["total_chunks"])
+        ):
+            return {"error": "chunks_incomplete"}
+        content = b"".join(chunks[index]["data"] for index in range(row["total_chunks"]))
+        digest = hashlib.sha256(content).hexdigest()
+        if len(content) != row["total_bytes"] or digest != row["sha256"]:
+            row["status"] = "failed"
+            return {"error": "sha256_mismatch"}
+        object_path = f'{user_id}/{row["client_record_id"]}/{row["media_type"]}-{digest}.bin'
+        media_key = (user_id, row["client_record_id"], row["media_type"])
+        existing_media = self._media_objects.get(media_key)
+        if existing_media and existing_media["sha256"] != digest:
+            return {"error": "media_conflict"}
+        media = {
+            **{key: row[key] for key in ("user_id", "client_record_id", "media_type", "sha256")},
+            "object_path": object_path,
+            "content": content,
+            "total_bytes": len(content),
+        }
+        self._media_objects[media_key] = media
+        row["status"] = "completed"
+        row["object_path"] = object_path
+        row["completed_at"] = datetime.now(timezone.utc)
+        return self.get_media_upload(user_id, upload_id)
+
+    def get_completed_media(
+        self, user_id: str, client_record_id: str, media_type: str, digest: Optional[str] = None
+    ) -> Optional[dict]:
+        media = self._media_objects.get((user_id, client_record_id, media_type))
+        if not media or (digest and media["sha256"] != digest):
+            return None
+        return {key: value for key, value in media.items() if key != "content"}
+
+    def download_record_media(self, record_id: str, media_type: str) -> Optional[bytes]:
+        record = self.get_record(record_id)
+        if not record or not record.get("client_record_id"):
+            return None
+        media = self._media_objects.get(
+            (record["user_id"], record["client_record_id"], media_type)
+        )
+        return media.get("content") if media else None
+
+    def record_sync_event(self, event: dict) -> None:
+        self._sync_events.append({**event, "created_at": datetime.now(timezone.utc)})
+
+    def get_sync_health(self, limit: int) -> dict:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+        events = [event for event in self._sync_events if event["created_at"] >= cutoff]
+        uploads = [
+            upload
+            for upload in self._media_uploads.values()
+            if upload["created_at"] >= cutoff
+            or (upload["completed_at"] and upload["completed_at"] >= cutoff)
+        ]
+        return {
+            "period_days": 7,
+            "requests": len(events),
+            "accepted": sum(event["accepted"] for event in events),
+            "duplicates": sum(event["duplicates"] for event in events),
+            "rejected": sum(event["outcome"] == "rejected" for event in events),
+            "flagged": sum(event["flagged"] for event in events),
+            "uploads_started": sum(upload["created_at"] >= cutoff for upload in uploads),
+            "uploads_completed": sum(
+                upload["status"] == "completed"
+                and upload["completed_at"] is not None
+                and upload["completed_at"] >= cutoff
+                for upload in uploads
+            ),
+            "media_bytes": sum(
+                upload["total_bytes"]
+                for upload in uploads
+                if upload["status"] == "completed"
+                and upload["completed_at"] is not None
+                and upload["completed_at"] >= cutoff
+            ),
+            "recent": [
+                {**event, "created_at": event["created_at"].isoformat()}
+                for event in sorted(events, key=lambda item: item["created_at"], reverse=True)[:limit]
+            ],
+        }
+
+    @staticmethod
+    def _inside_polygon(longitude: float, latitude: float, polygon: list) -> bool:
+        inside = False
+        for ring in polygon:
+            previous = ring[-1]
+            for current in ring:
+                x1, y1 = previous[:2]
+                x2, y2 = current[:2]
+                if (y1 > latitude) != (y2 > latitude):
+                    crossing = (x2 - x1) * (latitude - y1) / (y2 - y1) + x1
+                    if longitude < crossing:
+                        inside = not inside
+                previous = current
+        return inside
+
+    def check_location(self, longitude: float, latitude: float, radius_m: float) -> dict:
+        active = [boundary for boundary in self._boundaries if boundary["active"]]
+        inside = False
+        for boundary in active:
+            geojson = boundary["geojson"]
+            polygons = geojson["coordinates"] if geojson["type"] == "MultiPolygon" else [geojson["coordinates"]]
+            if any(self._inside_polygon(longitude, latitude, polygon) for polygon in polygons):
+                inside = True
+                break
+        matching = 0
+        for record in self._records.values():
+            if record.get("is_deleted"):
+                continue
+            lat_delta = math.radians(record["latitude"] - latitude)
+            lon_delta = math.radians(record["longitude"] - longitude)
+            distance = 6_371_000 * math.sqrt(lat_delta**2 + (math.cos(math.radians(latitude)) * lon_delta) ** 2)
+            if distance <= radius_m:
+                matching += 1
+        return {
+            "has_boundaries": bool(active),
+            "inside_boundary": inside,
+            "historical_matches": matching,
+        }
+
+    def list_boundaries(self) -> List[dict]:
+        return [dict(boundary) for boundary in self._boundaries]
+
+    def create_boundary(self, name: str, geojson: dict, actor_id: str) -> dict:
+        if geojson.get("type") not in ("Polygon", "MultiPolygon"):
+            raise ValueError("Boundary must be a Polygon or MultiPolygon.")
+        polygons = (
+            geojson.get("coordinates", [])
+            if geojson["type"] == "MultiPolygon"
+            else [geojson.get("coordinates", [])]
+        )
+        if not polygons:
+            raise ValueError("Boundary geometry must contain polygon coordinates.")
+        for polygon in polygons:
+            if not polygon:
+                raise ValueError("Boundary polygon must contain at least one ring.")
+            for ring in polygon:
+                if len(ring) < 4 or ring[0] != ring[-1]:
+                    raise ValueError("Boundary rings must have at least four points and be closed.")
+                for point in ring:
+                    if (
+                        len(point) < 2
+                        or not math.isfinite(float(point[0]))
+                        or not math.isfinite(float(point[1]))
+                        or not -180 <= float(point[0]) <= 180
+                        or not -90 <= float(point[1]) <= 90
+                    ):
+                        raise ValueError("Boundary coordinates must be valid longitude/latitude pairs.")
+        boundary = {
+            "id": str(uuid.uuid4()),
+            "name": name,
+            "geojson": geojson,
+            "active": True,
+            "created_by": actor_id,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+        self._boundaries.append(boundary)
+        return boundary
+
+    def update_boundary(self, boundary_id: str, active: bool, actor_id: str) -> Optional[dict]:
+        boundary = next(
+            (item for item in self._boundaries if item["id"] == boundary_id),
+            None,
+        )
+        if not boundary:
+            return None
+        boundary["active"] = active
+        boundary["updated_by"] = actor_id
+        return dict(boundary)
+
+    def get_spatial_clusters(self, radius_m: float) -> List[dict]:
+        points = [
+            record for record in self._records.values() if not record.get("is_deleted")
+        ]
+        clusters: List[dict] = []
+        assigned = set()
+        for index, record in enumerate(points):
+            if index in assigned:
+                continue
+            members = [record]
+            assigned.add(index)
+            for other_index, other in enumerate(points[index + 1 :], start=index + 1):
+                distance = math.hypot(
+                    (other["latitude"] - record["latitude"]) * 111_000,
+                    (other["longitude"] - record["longitude"])
+                    * 111_000
+                    * math.cos(math.radians(record["latitude"])),
+                )
+                if distance <= radius_m:
+                    members.append(other)
+                    assigned.add(other_index)
+            if len(members) > 1:
+                clusters.append(
+                    {
+                        "latitude": sum(item["latitude"] for item in members) / len(members),
+                        "longitude": sum(item["longitude"] for item in members) / len(members),
+                        "count": len(members),
+                    }
+                )
+        return clusters
+
 
 class SupabaseRecordsProvider:
-    """Real provider backed by Supabase (supabase-py client using the
-    service_role key). Bounding-box filters use plain lat/lon range
-    comparisons for simplicity; swap for PostGIS ST_DWithin via an RPC
-    function if you need true radius queries."""
+    """Supabase/Postgres provider. Spatial operations use PostGIS RPCs."""
 
     def __init__(self) -> None:
         from supabase import create_client  # local import: optional dep
@@ -306,8 +628,23 @@ class SupabaseRecordsProvider:
             }
             for record in records
         ]
-        self.client.table(self.table).insert(payload).execute()
-        return len(records)
+        if not payload:
+            return 0
+        from postgrest.exceptions import APIError
+
+        try:
+            result = self.client.rpc(
+                "admin_insert_sync_records", {"p_records": payload}
+            ).execute()
+        except APIError as error:
+            if (
+                error.code == "23505"
+                and error.message
+                and "different signed data" in error.message
+            ):
+                raise DuplicateSubmissionConflict from None
+            raise
+        return int(result.data or 0)
 
     def list_records(
         self,
@@ -528,6 +865,256 @@ class SupabaseRecordsProvider:
             .execute()
         )
         return bool(res.data)
+
+    def create_media_upload(self, user_id: str, upload: dict) -> Optional[dict]:
+        existing = (
+            self.client.table("sync_upload_sessions")
+            .select("*")
+            .eq("upload_id", upload["upload_id"])
+            .limit(1)
+            .execute()
+        )
+        if existing.data:
+            row = existing.data[0]
+            if row["user_id"] != user_id or any(
+                row[key] != value for key, value in upload.items() if key != "upload_id"
+            ):
+                return None
+            return row
+        result = (
+            self.client.table("sync_upload_sessions")
+            .insert({**upload, "user_id": user_id, "status": "uploading"})
+            .execute()
+        )
+        return result.data[0] if result.data else None
+
+    def get_media_upload(self, user_id: str, upload_id: str) -> Optional[dict]:
+        result = (
+            self.client.table("sync_upload_sessions")
+            .select("*")
+            .eq("upload_id", upload_id)
+            .eq("user_id", user_id)
+            .limit(1)
+            .execute()
+        )
+        return result.data[0] if result.data else None
+
+    @staticmethod
+    def _chunk_path(upload_id: str, index: int, digest: str) -> str:
+        return f"parts/{upload_id}/{index:06d}-{digest}.part"
+
+    def put_media_chunk(
+        self, user_id: str, upload_id: str, index: int, data: bytes, digest: str
+    ) -> bool:
+        upload = self.get_media_upload(user_id, upload_id)
+        if not upload or upload["status"] != "uploading":
+            return False
+        old = (
+            self.client.table("sync_upload_chunks")
+            .select("sha256,total_bytes")
+            .eq("upload_id", upload_id)
+            .eq("chunk_index", index)
+            .limit(1)
+            .execute()
+        )
+        if old.data:
+            row = old.data[0]
+            return row["sha256"] == digest and row["total_bytes"] == len(data)
+
+        path = self._chunk_path(upload_id, index, digest)
+        self.client.storage.from_(settings.SYNC_MEDIA_BUCKET).upload(
+            path,
+            data,
+            file_options={
+                "content-type": "application/octet-stream",
+                "upsert": "true",
+            },
+        )
+        self.client.table("sync_upload_chunks").insert(
+            {
+                "upload_id": upload_id,
+                "chunk_index": index,
+                "sha256": digest,
+                "total_bytes": len(data),
+                "object_path": path,
+            }
+        ).execute()
+        return True
+
+    def complete_media_upload(self, user_id: str, upload_id: str) -> Optional[dict]:
+        upload = self.get_media_upload(user_id, upload_id)
+        if not upload:
+            return None
+        if upload["status"] == "completed":
+            return upload
+        chunks_result = (
+            self.client.table("sync_upload_chunks")
+            .select("chunk_index,object_path")
+            .eq("upload_id", upload_id)
+            .order("chunk_index")
+            .execute()
+        )
+        chunks = chunks_result.data or []
+        if len(chunks) != upload["total_chunks"] or any(
+            row["chunk_index"] != index for index, row in enumerate(chunks)
+        ):
+            return {"error": "chunks_incomplete"}
+
+        bucket = self.client.storage.from_(settings.SYNC_MEDIA_BUCKET)
+        content = b"".join(bucket.download(row["object_path"]) for row in chunks)
+        digest = hashlib.sha256(content).hexdigest()
+        if len(content) != upload["total_bytes"] or digest != upload["sha256"]:
+            self.client.table("sync_upload_sessions").update({"status": "failed"}).eq(
+                "upload_id", upload_id
+            ).execute()
+            return {"error": "sha256_mismatch"}
+
+        existing_media = self.get_completed_media(
+            user_id,
+            upload["client_record_id"],
+            upload["media_type"],
+        )
+        if existing_media and existing_media["sha256"] != digest:
+            return {"error": "media_conflict"}
+        if existing_media:
+            completed = (
+                self.client.table("sync_upload_sessions")
+                .update(
+                    {
+                        "status": "completed",
+                        "object_path": existing_media["object_path"],
+                        "completed_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                )
+                .eq("upload_id", upload_id)
+                .execute()
+            )
+            bucket.remove([row["object_path"] for row in chunks])
+            self.client.table("sync_upload_chunks").delete().eq("upload_id", upload_id).execute()
+            return completed.data[0] if completed.data else None
+
+        path = (
+            f'{user_id}/{upload["client_record_id"]}/'
+            f'{upload["media_type"]}-{digest}.bin'
+        )
+        bucket.upload(
+            path,
+            content,
+            file_options={
+                "content-type": "application/octet-stream",
+                "upsert": "true",
+            },
+        )
+        self.client.table("sync_uploaded_media").upsert(
+            {
+                "user_id": user_id,
+                "client_record_id": upload["client_record_id"],
+                "media_type": upload["media_type"],
+                "sha256": digest,
+                "total_bytes": len(content),
+                "object_path": path,
+            },
+            on_conflict="user_id,client_record_id,media_type",
+        ).execute()
+        completed = (
+            self.client.table("sync_upload_sessions")
+            .update(
+                {
+                    "status": "completed",
+                    "object_path": path,
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                }
+            )
+            .eq("upload_id", upload_id)
+            .execute()
+        )
+        bucket.remove([row["object_path"] for row in chunks])
+        self.client.table("sync_upload_chunks").delete().eq("upload_id", upload_id).execute()
+        return completed.data[0] if completed.data else None
+
+    def get_completed_media(
+        self, user_id: str, client_record_id: str, media_type: str, digest: Optional[str] = None
+    ) -> Optional[dict]:
+        query = (
+            self.client.table("sync_uploaded_media")
+            .select("*")
+            .eq("user_id", user_id)
+            .eq("client_record_id", client_record_id)
+            .eq("media_type", media_type)
+        )
+        if digest:
+            query = query.eq("sha256", digest)
+        result = query.limit(1).execute()
+        return result.data[0] if result.data else None
+
+    def download_record_media(self, record_id: str, media_type: str) -> Optional[bytes]:
+        record = self.get_record(record_id)
+        if not record or not record.get("client_record_id"):
+            return None
+        path_field = {
+            "image": "image_storage_path",
+            "confidence_log": "confidence_log_storage_path",
+            "gradcam": "gradcam_storage_path",
+        }[media_type]
+        path = record.get(path_field)
+        if not path:
+            return None
+        return self.client.storage.from_(settings.SYNC_MEDIA_BUCKET).download(path)
+
+    def record_sync_event(self, event: dict) -> None:
+        self.client.table("sync_events").insert(event).execute()
+
+    def get_sync_health(self, limit: int) -> dict:
+        result = self.client.rpc(
+            "admin_sync_health", {"p_recent_limit": limit}
+        ).execute()
+        return result.data
+
+    def check_location(self, longitude: float, latitude: float, radius_m: float) -> dict:
+        result = self.client.rpc(
+            "admin_check_location",
+            {"p_longitude": longitude, "p_latitude": latitude, "p_radius_m": radius_m},
+        ).execute()
+        return result.data
+
+    def list_boundaries(self) -> List[dict]:
+        result = self.client.rpc("admin_list_boundaries").execute()
+        return result.data or []
+
+    def create_boundary(self, name: str, geojson: dict, actor_id: str) -> dict:
+        from postgrest.exceptions import APIError
+
+        try:
+            result = self.client.rpc(
+                "admin_create_boundary",
+                {
+                    "p_name": name,
+                    "p_geojson": json.dumps(geojson),
+                    "p_actor_id": actor_id,
+                },
+            ).execute()
+            return result.data
+        except APIError as error:
+            if error.code == "P0001":
+                raise ValueError(error.message or "Invalid boundary geometry.") from None
+            raise
+
+    def update_boundary(self, boundary_id: str, active: bool, actor_id: str) -> Optional[dict]:
+        result = self.client.rpc(
+            "admin_set_boundary_active",
+            {
+                "p_boundary_id": boundary_id,
+                "p_active": active,
+                "p_actor_id": actor_id,
+            },
+        ).execute()
+        return result.data
+
+    def get_spatial_clusters(self, radius_m: float) -> List[dict]:
+        result = self.client.rpc(
+            "admin_spatial_clusters", {"p_radius_m": radius_m}
+        ).execute()
+        return result.data or []
 
 
 _fake_singleton: Optional[FakeRecordsProvider] = None

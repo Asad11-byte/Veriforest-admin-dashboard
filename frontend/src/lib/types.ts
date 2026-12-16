@@ -1,3 +1,5 @@
+import type { GeoJsonObject } from "geojson";
+
 export interface RecordOut {
   id: string;
   species: string;
@@ -6,10 +8,51 @@ export interface RecordOut {
   longitude: number;
   timestamp: string;
   device_id?: string | null;
+  client_record_id?: string | null;
   image_url?: string | null;
+  image_sha256?: string | null;
+  confidence_log_sha256?: string | null;
+  gradcam_sha256?: string | null;
+  historical_location_matches: number;
   flagged: boolean;
   flag_reason?: string | null;
   is_deleted: boolean;
+}
+
+export interface SyncHealthEvent {
+  created_at: string;
+  device_id: string | null;
+  outcome: "accepted" | "rejected";
+  accepted: number;
+  duplicates: number;
+  flagged: number;
+}
+
+export interface SyncHealth {
+  period_days: number;
+  requests: number;
+  accepted: number;
+  duplicates: number;
+  rejected: number;
+  flagged: number;
+  uploads_started: number;
+  uploads_completed: number;
+  media_bytes: number;
+  recent: SyncHealthEvent[];
+}
+
+export interface InspectionBoundary {
+  id: string;
+  name: string;
+  geojson: GeoJsonObject;
+  active: boolean;
+  created_at: string;
+}
+
+export interface SpatialCluster {
+  longitude: number;
+  latitude: number;
+  count: number;
 }
 
 export interface PaginatedRecords {
