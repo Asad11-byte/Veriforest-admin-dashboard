@@ -4,6 +4,12 @@ A web dashboard and API for reviewing sapling observations submitted by the
 Flutter mobile app. The frontend and backend deploy as separate Vercel
 Services on one domain and share a Supabase database.
 
+<img src="frontend/public/veriforest-logo.jpeg" alt="Veriforest logo"
+     width="220" />
+
+The Veriforest branding asset is served from
+`frontend/public/veriforest-logo.jpeg`.
+
 ## How Flutter connects to the admin website
 
 Flutter sends records to the **backend API**, not to the dashboard's React
@@ -157,8 +163,10 @@ admin operations. This is separate from Flutter's mobile sync authentication.
 frontend/                 React, Vite, TypeScript admin website
 backend/
   app.py                  FastAPI app and API route mounting
+                          (admin, mobile, and sync routers)
   admin/                  Auth, sync, records, mobile config/devices, stats, and export APIs
-  requirements.txt        Vercel backend dependencies
+  requirements-admin.txt   Standalone backend dependencies
+  requirements.txt        Vercel/backend dependencies
   admin/migrations.sql    Supabase schema additions
 vercel.json               Vercel frontend/backend services and routing
 ```
@@ -176,8 +184,11 @@ $env:ADMIN_USE_FAKE_PROVIDER = "true"
 python -m uvicorn app:app --reload --port 8000
 ```
 
-The fake provider stores data in memory and starts empty. The local API docs
-are available at `http://localhost:8000/docs`.
+`backend/app.py` loads the local backend `.env`, mounts the admin router at
+`/api/v1/admin`, the sync router at `/api/v1/sync`, and the mobile router at
+`/api/v1/mobile`, and exposes `GET /health`. The fake provider stores data in
+memory and starts empty. The local API docs are available at
+`http://localhost:8000/docs`.
 
 ### Frontend
 
