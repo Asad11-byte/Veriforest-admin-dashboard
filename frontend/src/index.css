@@ -74,8 +74,13 @@ button:disabled {
   flex: 0 0 auto;
   object-fit: cover;
   place-items: center;
-  border: 1px solid rgba(255,255,255,.21);
   border-radius: 11px;
+}
+
+.brand-lockup .brand-mark {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
 }
 
 .brand-lockup strong,
@@ -1459,18 +1464,14 @@ button:disabled {
 .login-brand {
   display: inline-flex;
   align-items: center;
-  gap: 11px;
   color: #fff;
   text-decoration: none;
 }
 
-.login-brand strong { font-size: 17px; letter-spacing: -.03em; }
-.login-brand small {
-  display: block;
-  margin-top: 3px;
-  color: #a6c0ad;
-  font-size: 9px;
-  letter-spacing: .13em;
+.login-brand .brand-mark {
+  width: 150px;
+  height: 150px;
+  border-radius: 38px;
 }
 
 .login-story-content {

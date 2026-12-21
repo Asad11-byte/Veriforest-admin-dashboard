@@ -28,11 +28,7 @@ export default function Login() {
     <div className="login-page">
       <section className="login-story">
         <div className="login-brand">
-          <img className="brand-mark" src="/veriforest-mark.svg" alt="" />
-          <span>
-            <strong>Veriforest</strong>
-            <small>FIELD OPERATIONS</small>
-          </span>
+          <img className="brand-mark" src="/veriforest-logo.jpeg" alt="Veriforest" />
         </div>
         <div className="login-story-content">
           <h2>Every observation brings a greener future closer.</h2>
