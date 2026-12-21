@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from typing import Literal, Optional
 
-from pydantic import AnyHttpUrl, BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -29,21 +29,11 @@ class AppConfig(BaseModel):
     camera: CameraConfig = Field(default_factory=CameraConfig)
     inspection: InspectionConfig = Field(default_factory=InspectionConfig)
     minimum_supported_version: str = "0.0.0"
-    update_url: Optional[AnyHttpUrl] = None
-
-    @field_validator("update_url")
-    @classmethod
-    def require_https_update_url(cls, value: Optional[AnyHttpUrl]) -> Optional[AnyHttpUrl]:
-        if value is not None and value.scheme != "https":
-            raise ValueError("update_url must use HTTPS.")
-        return value
 
     @model_validator(mode="after")
     def validate_version_policy(self):
         if not VERSION_PATTERN.fullmatch(self.minimum_supported_version):
             raise ValueError("minimum_supported_version must use semantic version format.")
-        if self.minimum_supported_version != "0.0.0" and not self.update_url:
-            raise ValueError("update_url is required when a minimum version is enforced.")
         return self
 
 

@@ -18,7 +18,6 @@ def test_mobile_settings_reject_invalid_values_without_replacing_last_good(clien
     valid = {
         "app_config": {
             "minimum_supported_version": "1.2.0",
-            "update_url": "https://play.google.com/store/apps/details?id=com.example.app",
             "camera": {"jpeg_quality": 85, "max_width": 1920, "max_height": 1080},
             "inspection": {
                 "min_confidence": 70,
@@ -44,23 +43,6 @@ def test_mobile_settings_reject_invalid_values_without_replacing_last_good(clien
     }
     rejected = client.put("/api/v1/admin/mobile-settings", json=invalid)
     assert rejected.status_code == 422
-    missing_update_url = {
-        **valid,
-        "app_config": {**valid["app_config"], "update_url": None},
-    }
-    assert client.put(
-        "/api/v1/admin/mobile-settings", json=missing_update_url
-    ).status_code == 422
-    insecure_url = {
-        **valid,
-        "app_config": {
-            **valid["app_config"],
-            "update_url": "http://example.com/app",
-        },
-    }
-    assert client.put(
-        "/api/v1/admin/mobile-settings", json=insecure_url
-    ).status_code == 422
     changed_encryption = {
         **valid,
         "cache_policy": {**valid["cache_policy"], "encryption_policy": "aes-cbc"},

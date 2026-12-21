@@ -310,8 +310,8 @@ audit event. Schema v1 currently permits:
 
 - Camera JPEG quality 40–100 and maximum dimensions up to 4096×3072.
 - Inspection confidence 0–100, GPS accuracy 1–1000 m, and GPS/compass flags.
-- A `major.minor.patch` minimum app version. A non-default minimum requires
-  an explicit HTTPS Android update/store URL.
+- A `major.minor.patch` minimum app version. No Play Store update URL is
+  required; Android app distribution can be managed outside the Play Store.
 - Storage quota 64 MiB–20 GiB, retention 0–3650 days (`0` means no automatic
   purge), and manual/daily/weekly schedule.
 - Only `sqlcipher-aes-gcm-v1`. Admins cannot remotely choose a different

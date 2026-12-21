@@ -200,16 +200,6 @@ export default function MobileSettingsPage() {
             />
           </label>
           <label className={fieldClass}>
-            <span>Android update/store URL</span>
-            <input
-              className="filter-input"
-              type="url"
-              value={draft.app_config.update_url ?? ""}
-              onChange={(event) => updateAppConfig("update_url", event.target.value || null)}
-              placeholder="https://play.google.com/store/apps/details?id=…"
-            />
-          </label>
-          <label className={fieldClass}>
             <span>JPEG quality (40–100)</span>
             <input
               className="filter-input"

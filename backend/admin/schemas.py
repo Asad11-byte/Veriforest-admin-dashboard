@@ -11,11 +11,12 @@ from pydantic import BaseModel, Field
 
 
 class SpeciesEnum:
-    """Kept as plain constants (not a strict Enum) so a 5th class can be
-    added later without a migration of this schema file."""
-    KIKAR = "kikar"
+    """Kept as plain constants (not a strict Enum)."""
+    NEEM = "neem"
+    SHATOOT = "shatoot"
     MANGO = "mango"
-    SUFAIDA = "sufaida"
+    SAFAIDA = "safaida"
+    BER = "ber"
     OTHER = "other"
 
 

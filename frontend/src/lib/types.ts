@@ -104,7 +104,6 @@ export interface AppConfig {
     compass_enabled: boolean;
   };
   minimum_supported_version: string;
-  update_url: string | null;
 }
 
 export interface CachePolicy {

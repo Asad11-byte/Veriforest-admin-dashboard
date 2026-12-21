@@ -2,7 +2,14 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import type { RecordOut } from "../lib/types";
 
-const SPECIES_OPTIONS = ["kikar", "mango", "sufaida", "other"];
+const SPECIES_OPTIONS = [
+  { value: "neem", label: "Neem" },
+  { value: "shatoot", label: "Shatoot (Mulberry)" },
+  { value: "mango", label: "Mango" },
+  { value: "safaida", label: "Safaida" },
+  { value: "ber", label: "Ber" },
+  { value: "other", label: "Other" },
+];
 
 export default function RecordsTable({
   records,
@@ -221,8 +228,8 @@ export default function RecordsTable({
                 className="filter-input"
               >
                 {SPECIES_OPTIONS.map((s) => (
-                  <option key={s} value={s}>
-                    {s.charAt(0).toUpperCase() + s.slice(1)}
+                  <option key={s.value} value={s.value}>
+                    {s.label}
                   </option>
                 ))}
               </select>

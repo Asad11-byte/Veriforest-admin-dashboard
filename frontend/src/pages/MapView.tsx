@@ -15,9 +15,11 @@ import type { InspectionBoundary, RecordOut, SpatialCluster } from "../lib/types
 
 const PAGE_SIZE = 200;
 const SPECIES_COLORS: Record<string, string> = {
-  kikar: "#328052",
+  neem: "#328052",
+  shatoot: "#8b5e3c",
   mango: "#d89b37",
-  sufaida: "#4387a3",
+  safaida: "#4387a3",
+  ber: "#9a6b3f",
   other: "#7e8990",
 };
 
@@ -235,9 +237,11 @@ export default function MapView() {
                 setPage(1);
               }}>
                 <option value="">All species</option>
-                <option value="kikar">Kikar</option>
+                <option value="neem">Neem</option>
+                <option value="shatoot">Shatoot (Mulberry)</option>
                 <option value="mango">Mango</option>
-                <option value="sufaida">Sufaida</option>
+                <option value="safaida">Safaida</option>
+                <option value="ber">Ber</option>
                 <option value="other">Other</option>
               </select>
             </label>
