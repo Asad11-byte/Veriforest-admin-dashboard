@@ -1065,10 +1065,95 @@ class SupabaseRecordsProvider:
         self.client.table("sync_events").insert(event).execute()
 
     def get_sync_health(self, limit: int) -> dict:
-        result = self.client.rpc(
-            "admin_sync_health", {"p_recent_limit": limit}
-        ).execute()
-        return result.data
+        try:
+            result = self.client.rpc(
+                "admin_sync_health", {"p_recent_limit": limit}
+            ).execute()
+            return result.data
+        except Exception as error:
+            code = getattr(error, "code", None)
+            if code != "PGRST202":
+                raise
+            return self._get_sync_health_from_tables(limit)
+
+    def _get_sync_health_from_tables(self, limit: int) -> dict:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+        cutoff_iso = cutoff.isoformat()
+
+        try:
+            events_result = (
+                self.client.table("sync_events")
+                .select("*")
+                .gte("created_at", cutoff_iso)
+                .execute()
+            )
+            events = events_result.data or []
+        except Exception as error:
+            if getattr(error, "code", None) == "PGRST205":
+                events = []
+            else:
+                raise
+
+        try:
+            uploads_result = (
+                self.client.table("sync_upload_sessions")
+                .select("*")
+                .or_(f"created_at.gte.{cutoff_iso},completed_at.gte.{cutoff_iso}")
+                .execute()
+            )
+            uploads = uploads_result.data or []
+        except Exception as error:
+            if getattr(error, "code", None) == "PGRST205":
+                uploads = []
+            else:
+                raise
+
+        def parse_timestamp(value: object) -> Optional[datetime]:
+            if not isinstance(value, str):
+                return None
+            try:
+                parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return parsed
+            except (TypeError, ValueError):
+                return None
+
+        def within_period(value: object) -> bool:
+            timestamp = parse_timestamp(value)
+            return timestamp is not None and timestamp >= cutoff
+
+        recent_events = [
+            event
+            for event in events
+            if within_period(event.get("created_at"))
+        ]
+        recent_events.sort(
+            key=lambda event: parse_timestamp(event.get("created_at")) or datetime.min.replace(
+                tzinfo=timezone.utc
+            ),
+            reverse=True,
+        )
+
+        completed_uploads = [
+            upload
+            for upload in uploads
+            if upload.get("status") == "completed"
+            and within_period(upload.get("completed_at"))
+        ]
+
+        return {
+            "period_days": 7,
+            "requests": len(recent_events),
+            "accepted": sum(int(event.get("accepted") or 0) for event in recent_events),
+            "duplicates": sum(int(event.get("duplicates") or 0) for event in recent_events),
+            "rejected": sum(event.get("outcome") == "rejected" for event in recent_events),
+            "flagged": sum(int(event.get("flagged") or 0) for event in recent_events),
+            "uploads_started": sum(within_period(upload.get("created_at")) for upload in uploads),
+            "uploads_completed": len(completed_uploads),
+            "media_bytes": sum(int(upload.get("total_bytes") or 0) for upload in completed_uploads),
+            "recent": recent_events[:limit],
+        }
 
     def check_location(self, longitude: float, latitude: float, radius_m: float) -> dict:
         result = self.client.rpc(
