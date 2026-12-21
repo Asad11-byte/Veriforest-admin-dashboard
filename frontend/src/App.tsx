@@ -17,7 +17,7 @@ function Layout({ children }: { children: React.ReactNode }) {
     <div className="app-shell">
       <aside className="sidebar">
         <NavLink to="/dashboard" className="brand-lockup" aria-label="Sapling Verification home">
-          <span className="brand-mark" aria-hidden="true">S</span>
+          <img className="brand-mark" src="/veriforest-mark.svg" alt="" />
           <span>
             <strong>Veriforest</strong>
             <small>FIELD OPERATIONS</small>
@@ -46,7 +46,7 @@ function Layout({ children }: { children: React.ReactNode }) {
       <div className="app-main">
         <header className="topbar">
           <div className="topbar-mobile-brand">
-            <span className="brand-mark" aria-hidden="true">S</span>
+            <img className="brand-mark" src="/veriforest-mark.svg" alt="" />
             <strong>Veriforest</strong>
           </div>
           <div className="topbar-context">

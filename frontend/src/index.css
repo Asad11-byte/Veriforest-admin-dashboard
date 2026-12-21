@@ -71,14 +71,11 @@ button:disabled {
   display: grid;
   width: 38px;
   height: 38px;
+  flex: 0 0 auto;
+  object-fit: cover;
   place-items: center;
   border: 1px solid rgba(255,255,255,.21);
-  border-radius: 12px;
-  background: #245b42;
-  color: #e8f5eb;
-  font-family: Georgia, serif;
-  font-size: 21px;
-  font-weight: 700;
+  border-radius: 11px;
 }
 
 .brand-lockup strong,
@@ -541,10 +538,7 @@ button:disabled {
     width: 31px;
     height: 31px;
     border-color: #d9e7dd;
-    border-radius: 9px;
-    background: #e9f2ec;
-    color: #285b40;
-    font-size: 17px;
+    border-radius: 8px;
   }
 
   .topbar-mobile-brand strong {
