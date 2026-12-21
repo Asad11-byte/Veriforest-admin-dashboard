@@ -79,7 +79,11 @@ def get_mobile_config(
     if inspection.get("gps_required") is not True:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Backend GPS policy is incompatible with the mobile contract.",
+            detail=(
+                "Stored mobile settings are incompatible with the mobile "
+                "contract: app_config.inspection.gps_required must be true "
+                f"(found {inspection.get('gps_required')!r})."
+            ),
         )
 
     try:
@@ -87,7 +91,8 @@ def get_mobile_config(
             revision=settings["revision"],
             app={
                 "minimum_version": app_config.get("minimum_supported_version", "0.0.0"),
-                "android_update_url": app_config.get("android_update_url"),
+                "android_update_url": app_config.get("android_update_url")
+                or app_config.get("update_url"),
             },
             camera=app_config.get("camera") or {},
             field={
@@ -106,9 +111,16 @@ def get_mobile_config(
             },
         )
     except ValidationError as exc:
+        fields = ', '.join(
+            '.'.join(str(part) for part in error['loc'])
+            for error in exc.errors(include_url=False)
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Stored mobile settings are incompatible with the mobile contract.",
+            detail=(
+                "Stored mobile settings are incompatible with the mobile "
+                f"contract (fields: {fields})."
+            ),
         ) from exc
 
 

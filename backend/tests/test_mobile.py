@@ -159,6 +159,48 @@ def test_mobile_settings_reject_gps_false(client):
     assert response.status_code == 422
 
 
+def test_mobile_config_rejects_incompatible_gps_with_field_detail(
+    fake_provider,
+):
+    fake_provider._mobile_settings_history.append(
+        {
+            "revision": 1,
+            "app_config": {
+                "minimum_supported_version": "0.0.0",
+                "camera": {
+                    "jpeg_quality": 90,
+                    "max_width": 1920,
+                    "max_height": 1080,
+                },
+                "inspection": {
+                    "min_confidence": 70,
+                    "gps_required": False,
+                    "max_gps_accuracy_m": 50,
+                    "compass_enabled": True,
+                },
+            },
+            "cache_policy": {
+                "storage_quota_bytes": 2147483648,
+                "verified_record_retention_days": 0,
+                "purge_schedule": "manual",
+                "encryption_policy": "sqlcipher-aes-gcm-v1",
+            },
+            "updated_at": None,
+            "updated_by": None,
+        }
+    )
+    app = build_test_app()
+    app.dependency_overrides[get_provider] = lambda: fake_provider
+    app.dependency_overrides[get_current_user] = lambda: CurrentUser(
+        user_id="test-user", email="user@example.com"
+    )
+    response = TestClient(app).get("/api/v1/mobile/config")
+
+    assert response.status_code == 409
+    assert "app_config.inspection.gps_required" in response.json()["detail"]
+    assert "must be true" in response.json()["detail"]
+
+
 @pytest.mark.parametrize(
     "version,url",
     [
