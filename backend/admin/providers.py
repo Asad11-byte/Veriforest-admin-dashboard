@@ -271,7 +271,7 @@ class FakeRecordsProvider:
         if self._mobile_settings_history:
             return dict(self._mobile_settings_history[-1])
         return {
-            "revision": 0,
+            "revision": 1,
             "app_config": AppConfig().model_dump(mode="json"),
             "cache_policy": CachePolicy().model_dump(mode="json"),
             "updated_at": None,
@@ -740,7 +740,7 @@ class SupabaseRecordsProvider:
         )
         if not res.data:
             return {
-                "revision": 0,
+                "revision": 1,
                 "app_config": AppConfig().model_dump(mode="json"),
                 "cache_policy": CachePolicy().model_dump(mode="json"),
                 "updated_at": None,

@@ -200,6 +200,17 @@ export default function MobileSettingsPage() {
             />
           </label>
           <label className={fieldClass}>
+            <span>Android HTTPS update URL</span>
+            <input
+              className="filter-input"
+              value={draft.app_config.android_update_url ?? ""}
+              onChange={(event) =>
+                updateAppConfig("android_update_url", event.target.value || null)
+              }
+              placeholder="https://example.test/download"
+            />
+          </label>
+          <label className={fieldClass}>
             <span>JPEG quality (40–100)</span>
             <input
               className="filter-input"
@@ -262,7 +273,7 @@ export default function MobileSettingsPage() {
             <input
               type="checkbox"
               checked={draft.app_config.inspection.gps_required}
-              onChange={(event) => updateInspection("gps_required", event.target.checked)}
+              disabled
             />
             Require GPS for inspection
           </label>

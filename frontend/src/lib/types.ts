@@ -99,11 +99,12 @@ export interface AppConfig {
   };
   inspection: {
     min_confidence: number;
-    gps_required: boolean;
+    gps_required: true;
     max_gps_accuracy_m: number;
     compass_enabled: boolean;
   };
   minimum_supported_version: string;
+  android_update_url: string | null;
 }
 
 export interface CachePolicy {

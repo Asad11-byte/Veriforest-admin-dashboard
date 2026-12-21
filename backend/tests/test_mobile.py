@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
+import pytest
 
 from admin.app_test_wiring import build_test_app
 from admin.auth import CurrentUser, get_current_user
@@ -18,10 +19,11 @@ def test_mobile_settings_reject_invalid_values_without_replacing_last_good(clien
     valid = {
         "app_config": {
             "minimum_supported_version": "1.2.0",
+            "android_update_url": "https://example.test/download",
             "camera": {"jpeg_quality": 85, "max_width": 1920, "max_height": 1080},
             "inspection": {
                 "min_confidence": 70,
-                "gps_required": False,
+                "gps_required": True,
                 "max_gps_accuracy_m": 75,
                 "compass_enabled": True,
             },
@@ -54,6 +56,140 @@ def test_mobile_settings_reject_invalid_values_without_replacing_last_good(clien
     assert current.json()["revision"] == 1
     assert current.json()["app_config"]["camera"]["jpeg_quality"] == 85
     assert len(client.get("/api/v1/admin/mobile-settings/history").json()) == 1
+
+
+def test_mobile_config_returns_canonical_default(client):
+    response = client.get("/api/v1/mobile/config")
+    assert response.status_code == 200
+    assert response.json() == {
+        "schema_version": 1,
+        "revision": 1,
+        "app": {
+            "minimum_version": "0.0.0",
+            "android_update_url": None,
+        },
+        "camera": {
+            "jpeg_quality": 90,
+            "max_width": 1920,
+            "max_height": 1080,
+        },
+        "field": {
+            "min_confidence": 70.0,
+            "max_gps_accuracy_m": 50.0,
+            "require_gps": True,
+            "require_compass": True,
+        },
+        "cache": {
+            "storage_quota_bytes": 2147483648,
+            "retention_days": 0,
+            "purge_schedule": "manual",
+            "encryption": "sqlcipher-aes-gcm-v1",
+        },
+    }
+
+
+def test_mobile_config_maps_published_legacy_settings(client):
+    published = client.put(
+        "/api/v1/admin/mobile-settings",
+        json={
+            "app_config": {
+                "minimum_supported_version": "1.2.3",
+                "android_update_url": "https://example.test/download",
+                "camera": {
+                    "jpeg_quality": 88,
+                    "max_width": 1920,
+                    "max_height": 1080,
+                },
+                "inspection": {
+                    "min_confidence": 82,
+                    "gps_required": True,
+                    "max_gps_accuracy_m": 50,
+                    "compass_enabled": False,
+                },
+            },
+            "cache_policy": {
+                "storage_quota_bytes": 536870912,
+                "verified_record_retention_days": 30,
+                "purge_schedule": "daily",
+                "encryption_policy": "sqlcipher-aes-gcm-v1",
+            },
+        },
+    )
+    assert published.status_code == 200
+
+    response = client.get("/api/v1/mobile/config")
+    assert response.status_code == 200
+    assert response.json() == {
+        "schema_version": 1,
+        "revision": 1,
+        "app": {
+            "minimum_version": "1.2.3",
+            "android_update_url": "https://example.test/download",
+        },
+        "camera": {
+            "jpeg_quality": 88,
+            "max_width": 1920,
+            "max_height": 1080,
+        },
+        "field": {
+            "min_confidence": 82,
+            "max_gps_accuracy_m": 50,
+            "require_gps": True,
+            "require_compass": False,
+        },
+        "cache": {
+            "storage_quota_bytes": 536870912,
+            "retention_days": 30,
+            "purge_schedule": "daily",
+            "encryption": "sqlcipher-aes-gcm-v1",
+        },
+    }
+
+
+def test_mobile_settings_reject_gps_false(client):
+    response = client.put(
+        "/api/v1/admin/mobile-settings",
+        json={
+            "app_config": {
+                "inspection": {"gps_required": False},
+            },
+            "cache_policy": {},
+        },
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "version,url",
+    [
+        ("1.2", "https://example.test/download"),
+        ("1.2.3-beta", "https://example.test/download"),
+        ("1.2.3", "http://example.test/download"),
+        ("1.2.3", None),
+    ],
+)
+def test_app_version_policy_requires_exact_version_and_https_update_url(
+    client, version, url
+):
+    response = client.put(
+        "/api/v1/admin/mobile-settings",
+        json={
+            "app_config": {
+                "minimum_supported_version": version,
+                "android_update_url": url,
+            },
+            "cache_policy": {},
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_mobile_config_requires_authentication(fake_provider):
+    app = build_test_app()
+    app.dependency_overrides[get_provider] = lambda: fake_provider
+    response = TestClient(app).get("/api/v1/mobile/config")
+    assert response.status_code == 401
+    assert response.headers["content-type"].startswith("application/json")
 
 
 def test_non_admin_cannot_read_or_change_mobile_settings(client_non_admin):

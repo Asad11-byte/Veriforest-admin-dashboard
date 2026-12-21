@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.exceptions import UnsupportedAlgorithm
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 
 from .auth import CurrentUser, get_current_user, require_admin
 from .mobile_schemas import (
@@ -17,6 +18,7 @@ from .mobile_schemas import (
     DeviceOut,
     MobileSettingsOut,
     MobileSettingsUpdate,
+    MobileConfigOut,
 )
 from .providers import RecordsProvider, get_provider
 
@@ -64,12 +66,50 @@ def _device_out(device: dict) -> DeviceOut:
     )
 
 
-@mobile_router.get("/config", response_model=MobileSettingsOut)
+@mobile_router.get("/config", response_model=MobileConfigOut)
 def get_mobile_config(
     _user: CurrentUser = Depends(get_current_user),
     provider: RecordsProvider = Depends(get_provider),
-) -> MobileSettingsOut:
-    return MobileSettingsOut(**provider.get_mobile_settings())
+) -> MobileConfigOut:
+    settings = provider.get_mobile_settings()
+    app_config = settings.get("app_config") or {}
+    inspection = app_config.get("inspection") or {}
+    cache_policy = settings.get("cache_policy") or {}
+
+    if inspection.get("gps_required") is not True:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Backend GPS policy is incompatible with the mobile contract.",
+        )
+
+    try:
+        return MobileConfigOut(
+            revision=settings["revision"],
+            app={
+                "minimum_version": app_config.get("minimum_supported_version", "0.0.0"),
+                "android_update_url": app_config.get("android_update_url"),
+            },
+            camera=app_config.get("camera") or {},
+            field={
+                "min_confidence": inspection.get("min_confidence"),
+                "max_gps_accuracy_m": inspection.get("max_gps_accuracy_m"),
+                "require_gps": inspection.get("gps_required"),
+                "require_compass": inspection.get("compass_enabled"),
+            },
+            cache={
+                "storage_quota_bytes": cache_policy.get("storage_quota_bytes"),
+                "retention_days": cache_policy.get("verified_record_retention_days"),
+                "purge_schedule": cache_policy.get("purge_schedule"),
+                "encryption": cache_policy.get(
+                    "encryption_policy", "sqlcipher-aes-gcm-v1"
+                ),
+            },
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Stored mobile settings are incompatible with the mobile contract.",
+        ) from exc
 
 
 @mobile_router.post("/devices/enroll", response_model=DeviceEnrollmentOut)

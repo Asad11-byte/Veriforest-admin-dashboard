@@ -320,30 +320,67 @@ append-only row is the settings history and the migration trigger records an
 audit event. Schema v1 currently permits:
 
 - Camera JPEG quality 40–100 and maximum dimensions up to 4096×3072.
-- Inspection confidence 0–100, GPS accuracy 1–1000 m, and GPS/compass flags.
-- A `major.minor.patch` minimum app version. No Play Store update URL is
-  required; Android app distribution can be managed outside the Play Store.
+- Inspection confidence 0–100, GPS accuracy 1–1000 m, mandatory GPS, and an
+  optional compass flag.
+- An exact `x.y.z` minimum app version. Nonzero minimum versions require an
+  HTTPS Android update URL; `0.0.0` may omit it.
 - Storage quota 64 MiB–20 GiB, retention 0–3650 days (`0` means no automatic
   purge), and manual/daily/weekly schedule.
 - Only `sqlcipher-aes-gcm-v1`. Admins cannot remotely choose a different
   algorithm or key. A future crypto migration needs a separate staged,
   recoverable migration and must not be enabled by changing this setting.
 
-`GET /api/v1/mobile/config` returns the active schema, both policy objects,
-revision, and publish metadata to an authenticated user. Invalid updates are
-rejected and cannot replace the last server revision. This API does not
-execute remote code or directly change camera parameters, purge records, or
-block old app versions. The Flutter client is not in this repository; it
-must validate a response and atomically cache only a complete valid revision.
-When offline, it should continue with the last valid cached revision, or
-built-in safe defaults when no valid cache exists. If it cannot fetch the
-minimum-version policy, it must not strand the user; use the last valid policy
-or defaults. Once a valid minimum is known, the app must compare its version,
-show an update-required screen and use the provided URL when below minimum.
-These Flutter behaviors are a required follow-up, not implemented here.
+The admin API continues to store legacy `app_config`/`cache_policy` names.
+`GET /api/v1/mobile/config` adapts those values to the canonical top-level
+Flutter shape (`schema_version`, `revision`, `app`, `camera`, `field`, `cache`)
+for an authenticated user. The canonical response is modeled as:
 
-Cache policy is guidance for that client, not server-side deletion. Only a
-local record already confirmed synced and verified may become purge-eligible
+```json
+{
+  "schema_version": 1,
+  "revision": 4,
+  "app": {
+    "minimum_version": "1.2.3",
+    "android_update_url": "https://example.test/download"
+  },
+  "camera": {
+    "jpeg_quality": 88,
+    "max_width": 1920,
+    "max_height": 1080
+  },
+  "field": {
+    "min_confidence": 82,
+    "max_gps_accuracy_m": 50,
+    "require_gps": true,
+    "require_compass": false
+  },
+  "cache": {
+    "storage_quota_bytes": 536870912,
+    "retention_days": 30,
+    "purge_schedule": "daily",
+    "encryption": "sqlcipher-aes-gcm-v1"
+  }
+}
+```
+
+The projection requires a revision >= 1 and GPS to be enabled. Existing
+settings with `gps_required: false`, a nonzero minimum version without a valid
+HTTPS update URL, or other incompatible values are not silently normalized;
+the config endpoint returns `409 Conflict` until the settings are corrected.
+Invalid admin updates are rejected and cannot replace the last server revision.
+The Flutter project is maintained separately from this repository; it must
+validate the canonical response and atomically cache only a complete valid
+revision. Offline, it should continue with the last valid cached revision or
+built-in safe defaults when no valid cache exists.
+
+This API does not execute remote code or directly change camera parameters,
+purge records, or block old app versions. Once the mobile client has a valid
+minimum-version policy, it should compare the installed app version and show
+an update-required screen with the provided URL when the installed version is
+below the minimum. Cache policy is guidance for that client, not server-side
+deletion.
+
+Only a local record already confirmed synced and verified may become purge-eligible
 after the configured retention period. Pending/unsynced records are never
 purged. A missing photo does not make an otherwise eligible verified/synced
 record pending; the client should purge metadata and any remaining photo
@@ -352,8 +389,8 @@ can be removed to satisfy quota, the client must preserve pending data and
 show a clear storage warning. An offline device continues using the last
 policy it received; newly published quota/retention changes take effect after
 the next successful fetch. Local storage enforcement, usage reporting, and
-purge transactions require the absent Flutter project and are not represented
-as implemented by this API.
+purge transactions are implemented in the separately maintained Flutter
+project, not represented by this API.
 
 ### Device API and rollout behavior
 
